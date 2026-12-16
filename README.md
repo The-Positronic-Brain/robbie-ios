@@ -167,7 +167,7 @@ Nothing here has been run against a real Brain Server from a real phone.
 ## Reading it
 
 Nothing here imports from `robbie-android`. The wire contract in `contract/openapi.json` is the
-only shared artefact, and it is CI-checked for drift.
+only shared artefact. It is a pinned copy, refreshed by hand; nothing checks it for drift yet.
 
 Start at `RobbieKit/Sources/RobbieKit/Uploader.swift` — the resume logic is where the thinking
 is. `Contracts.swift` is meant to be read side by side with `packages/contracts/src/uploads.ts`;
