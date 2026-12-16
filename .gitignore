@@ -9,3 +9,17 @@ xcuserdata/
 !.env.example
 *.p12
 *.mobileprovision
+
+# From the app
+# Generated from project.yml by XcodeGen. See the comment at the top of that file.
+Robbie.xcodeproj/
+# Written by XcodeGen from the `info:` block in project.yml.
+Robbie/Info.plist
+*.xcworkspace/
+
+# Swift Package Manager and Xcode build products
+.build/
+.swiftpm/
+DerivedData/
+*.xcuserstate
+xcuserdata/
