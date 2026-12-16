@@ -1,0 +1,11 @@
+# Keeps dependencies patched. Grouped and capped so each week's updates stay reviewable.
+version: 2
+updates:
+  - package-ecosystem: swift
+    directory: /RobbieKit
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 3
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 3
