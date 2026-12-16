@@ -1,0 +1,11 @@
+build/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+.swiftpm/
+*.xcodeproj/project.xcworkspace/
+.env
+.env.*
+!.env.example
+*.p12
+*.mobileprovision
