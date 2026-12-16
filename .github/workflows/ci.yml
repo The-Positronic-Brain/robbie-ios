@@ -1,0 +1,57 @@
+# CI for the iOS app. Actions are pinned by commit SHA; macOS runners are the slow part, so the
+# jobs that do not need Xcode run on Linux.
+#
+# The app target was written on Linux and had never been compiled when this file was added, so
+# `app` is the job that tells the truth about it; `kit` covers the RobbieKit package.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  contract:
+    name: Pinned API contract is valid
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: |
+          python3 - <<'PY'
+          import json
+          doc = json.load(open('contract/openapi.json'))
+          assert doc['openapi'].startswith('3.'), doc['openapi']
+          assert doc['paths'], 'no paths'
+          print('openapi', doc['openapi'], '-', len(doc['paths']), 'paths')
+          PY
+
+  kit:
+    name: RobbieKit tests
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: swift --version
+      - working-directory: RobbieKit
+        run: swift test
+
+  app:
+    name: App builds for the simulator
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: brew install xcodegen
+      - run: xcodegen generate
+      - run: |
+          xcodebuild build \
+            -project Robbie.xcodeproj -scheme Robbie \
+            -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO
