@@ -51,7 +51,7 @@ cd robbie-ios/RobbieKit && swift test
 
 23 of them, covering where an interrupted upload resumes from, what happens when the server
 refuses, and what survives a relaunch. **These are the tests that were actually run before this
-was committed** — the app target has never been compiled, because it was written on Linux. See
+was committed**; the app target was written on Linux and first compiled in CI afterwards. See
 "What has not been verified" below.
 
 ### Connecting to your server
@@ -138,12 +138,13 @@ sends — worth reading before writing the Swift, because it is the part that go
 
 ## What has not been verified
 
-`RobbieKit` builds and its 23 tests pass, on Swift 6.0.3. **The app target has never been
-compiled**, because it was written on Linux, where there is no iOS SDK. Every file under
-`Robbie/Sources` parses (`swiftc -parse`), which catches syntax and nothing else. Treat the
-first build in Xcode as a debugging session rather than a formality — the likeliest friction is
-in `Recorder.swift`, where `@Observable` sits on an `NSObject` subclass that is also an
-`AVAudioRecorderDelegate`.
+`RobbieKit` builds and its 23 tests pass, on Swift 6.0.3 on Linux and on macOS in CI. The app
+target was written on Linux, where there is no iOS SDK, and **first compiled on a macOS CI
+runner** (`xcodebuild` for the iOS Simulator, unsigned): it needed one fix, a public initializer
+on `Uploader.Result`, and then built. That proves it compiles, nothing more: no test target
+exercises the app, and it has not been launched in a simulator or on a device. The likeliest
+runtime friction is in `Recorder.swift`, where `@Observable` sits on an `NSObject` subclass that
+is also an `AVAudioRecorderDelegate`.
 
 Nothing here has been run against a real Brain Server from a real phone.
 
