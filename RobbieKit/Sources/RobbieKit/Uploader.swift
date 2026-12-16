@@ -19,6 +19,14 @@ public struct Uploader: Sendable {
         public var sent: Int = 0
         public var refused: Int = 0
         public var deferred: Int = 0
+
+        /// Explicit and public: a public struct's implicit initializers are internal, so the app
+        /// module could not otherwise build an empty result.
+        public init(sent: Int = 0, refused: Int = 0, deferred: Int = 0) {
+            self.sent = sent
+            self.refused = refused
+            self.deferred = deferred
+        }
     }
 
     private let store: any OutboxStoring
