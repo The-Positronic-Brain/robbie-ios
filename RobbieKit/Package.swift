@@ -22,7 +22,7 @@ let package = Package(
         // On Apple platforms this re-exports CryptoKit, so `import Crypto` is CryptoKit and
         // nothing is linked that would not have been. Elsewhere it supplies the same API over
         // BoringSSL, which is what lets the digest be tested on Linux rather than assumed.
-        .package(url: "https://github.com/apple/swift-crypto.git", from: "3.0.0"),
+        .package(url: "https://github.com/apple/swift-crypto.git", from: "5.2.0"),
     ],
     targets: [
         .target(
