@@ -31,14 +31,14 @@ public struct BrainError: Error, LocalizedError, Sendable {
 /**
  The Brain Server, as this app sees it (spec §20).
 
- Six endpoints and nothing else. Not minimalism for its own sake: every method here is a
+ Eight endpoints and nothing else. Not minimalism for its own sake: every method here is a
  capability this app has, and a client that exposes the whole API gives a future screen a way
  to reach past what it was built to do.
 
  Authentication is the same development stopgap as every other client — §7.5 specifies OIDC
  with PKCE and that provider does not exist yet. Get a token with `pnpm dev:token alice`.
  */
-public final class BrainClient: UploadApi, @unchecked Sendable {
+public final class BrainClient: UploadApi, CommandApi, @unchecked Sendable {
 
     public enum SetupError: Error, LocalizedError {
         case invalidAddress
@@ -159,6 +159,21 @@ public final class BrainClient: UploadApi, @unchecked Sendable {
             throw BrainError(ProblemDetails(title: "Could not read the recording", status: status))
         }
         return data
+    }
+
+    /// Claims waiting for a person (ADR 0012, ADR 0023): proposed, or accepted and in doubt.
+    public func reviewQueue(spaceIds: [String]) async throws -> ReviewQueue {
+        let call = request("GET", url(["v1", "claims", "review-queue"], query: ["space_ids": spaceIds.joined(separator: ",")]))
+        return try decode(await execute(call))
+    }
+
+    /// Drain queued decisions (§17.3). Each result says whether it was applied, refused, or worth
+    /// sending again.
+    public func submitClientCommands(_ commands: [CommandEnvelope]) async throws -> ClientCommandBatchResult {
+        var call = request("POST", url(["v1", "client-commands", "batch"]))
+        call.setValue("application/json", forHTTPHeaderField: "content-type")
+        call.httpBody = try BrainClient.encoder.encode(ClientCommandBatch(commands: commands))
+        return try decode(await execute(call))
     }
 
     // MARK: - Plumbing

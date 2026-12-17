@@ -49,8 +49,11 @@ are load-bearing; see below.
 cd robbie-ios/RobbieKit && swift test
 ```
 
-23 of them, covering where an interrupted upload resumes from, what happens when the server
-refuses, and what survives a relaunch. **These are the tests that were actually run before this
+43 of them, covering where an interrupted upload resumes from, what happens when the server
+refuses, what survives a relaunch, and the queued-decision path below (the payload digest
+against vectors from the server's own function, the drain, the store). Two more,
+`LiveServerTests`, run against a real Brain Server when `ROBBIE_LIVE_URL`, `ROBBIE_LIVE_TOKEN`,
+`ROBBIE_LIVE_ORG` and `ROBBIE_LIVE_SPACE` are set, and skip otherwise. **These are the tests that were actually run before this
 was committed**; the app target was written on Linux and first compiled in CI afterwards. See
 "What has not been verified" below.
 
@@ -130,7 +133,21 @@ written:
   compiled from claims and the evidence they cite. Without it a recording made on an iPhone is
   searchable and never reaches an agent.
 
-Neither is hard: both are one method on `BrainClient` and one screen. The wire shapes to mirror
+Two more, whose wire half now exists in `RobbieKit` and whose screens do not:
+
+- **Reviewing claims** — `BrainClient.reviewQueue(spaceIds:)` reads the queue, and
+  `claimAcceptCommand` / `claimRetractCommand` queue a decision. The Android `ReviewScreen.kt` is
+  the screen to mirror: in-doubt claims first, "Accept on my word" when there is nothing to
+  cite (`ReviewClaim.acceptNeedsAssertion`), a confirmation before withdrawing.
+- **Writing a note** — `textCaptureCommand` queues a Markdown note. Close the editor only after
+  `CommandStore.insert` returns: it throws if the row could not be written.
+
+Both go through `CommandStore` and `CommandSender`, the port of Android's command queue: kept on
+the phone first, sent in order through `POST /v1/client-commands/batch`, a refusal kept with the
+server's words until the person dismisses it.
+
+None of these is hard: each is one method on `BrainClient` or one call into the queue, and one
+screen. The wire shapes to mirror
 are in `packages/contracts/src/uploads.ts` (`CorrectTranscriptBody`) and
 `packages/contracts/src/cognition.ts` (`ProposeClaimBody`), and
 `robbie-android/core/.../Transcripts.kt` holds the rule for which lines a correction
@@ -138,7 +155,9 @@ sends — worth reading before writing the Swift, because it is the part that go
 
 ## What has not been verified
 
-`RobbieKit` builds and its 23 tests pass, on Swift 6.0.3 on Linux and on macOS in CI. The app
+`RobbieKit` builds and its 43 tests pass on Swift 6.4.4 on Linux (the `swift` Docker image), and
+the command queue was run end to end against a local Brain Server: a queued note was accepted,
+stored as Markdown and attributed to the device, and the review queue decoded. The app
 target was written on Linux, where there is no iOS SDK, and **first compiled on a macOS CI
 runner** (`xcodebuild` for the iOS Simulator, unsigned): it needed one fix, a public initializer
 on `Uploader.Result`, and then built. That proves it compiles, nothing more: no test target
@@ -146,16 +165,15 @@ exercises the app, and it has not been launched in a simulator or on a device. T
 runtime friction is in `Recorder.swift`, where `@Observable` sits on an `NSObject` subclass that
 is also an `AVAudioRecorderDelegate`.
 
-Nothing here has been run against a real Brain Server from a real phone.
+Nothing here has been run against a real Brain Server from a real phone, and the app target has
+not been compiled since the command queue was added (no Mac here).
 
 ## Not built yet
 
-- **Missions, review and approvals** (§2.3). The endpoints exist; the screens do not.
+- **Missions, review and approvals** (§2.3). The endpoints exist, and `RobbieKit` has the review
+  queue and the decisions; the screens do not.
 - **The share extension** — a separate target with its own sandbox, writing into an App Group
   container the main app reads. §2.3 asks for it; nothing here provides it.
-- **`POST /v1/client-commands/batch`** (§17.2) — the outbox here handles audio, because uploads
-  are the only sync endpoint that is built. Text captures and claim decisions made offline need
-  the batch endpoint, which does not exist on the server yet.
 - **Notifications** (§2.3) — needs a device-token table and an APNs sender on the server.
 - **Device registration** (§7.5). The app authenticates as the person, not as a device, so
   per-device revocation is not possible yet.

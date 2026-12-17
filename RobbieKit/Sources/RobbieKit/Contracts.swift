@@ -308,3 +308,146 @@ public protocol UploadApi: Sendable {
     func uploadStatus(uploadId: String) async throws -> UploadSession
     func uploadChunk(uploadId: String, offset: Int64, chunk: Data) async throws -> UploadSession
 }
+
+// MARK: - Queued commands (spec §10.4, §17.3)
+
+/// One queued decision, as `POST /v1/client-commands/batch` reads it.
+public struct CommandEnvelope: Codable, Sendable, Equatable {
+    public let clientCommandId: String
+    public let deviceId: String
+    public let issuedAt: String
+    public let spaceId: String
+    public let commandType: String
+    public let payloadHash: String
+    public let payload: JSONValue
+
+    enum CodingKeys: String, CodingKey {
+        case clientCommandId = "client_command_id"
+        case deviceId = "device_id"
+        case issuedAt = "issued_at"
+        case spaceId = "space_id"
+        case commandType = "command_type"
+        case payloadHash = "payload_hash"
+        case payload
+    }
+}
+
+public struct ClientCommandBatch: Codable, Sendable, Equatable {
+    public let commands: [CommandEnvelope]
+}
+
+public struct BatchedCommandResult: Codable, Sendable, Equatable {
+    public let clientCommandId: String
+    public let status: String
+    public let problem: ProblemDetails?
+    /// Whether sending this again could ever work, decided by the server that knows.
+    public let retryable: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case clientCommandId = "client_command_id"
+        case status, problem, retryable
+    }
+
+    public init(clientCommandId: String, status: String, problem: ProblemDetails? = nil, retryable: Bool = false) {
+        self.clientCommandId = clientCommandId
+        self.status = status
+        self.problem = problem
+        self.retryable = retryable
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        clientCommandId = try values.decode(String.self, forKey: .clientCommandId)
+        status = try values.decode(String.self, forKey: .status)
+        problem = try values.decodeIfPresent(ProblemDetails.self, forKey: .problem)
+        retryable = try values.decodeIfPresent(Bool.self, forKey: .retryable) ?? false
+    }
+}
+
+public struct ClientCommandBatchResult: Codable, Sendable, Equatable {
+    public let results: [BatchedCommandResult]
+
+    public init(results: [BatchedCommandResult]) {
+        self.results = results
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        results = try values.decodeIfPresent([BatchedCommandResult].self, forKey: .results) ?? []
+    }
+
+    enum CodingKeys: String, CodingKey { case results }
+}
+
+// MARK: - The review queue (`GET /v1/claims/review-queue`)
+
+/**
+ A claim waiting for a person: proposed, or accepted but in doubt (ADR 0012).
+
+ `support_count` arrives as a string: it is Postgres `count(*)`, which node-postgres returns as
+ text to avoid losing precision. Read either way, so a server that one day sends a number does
+ not break the screen.
+ */
+public struct ReviewClaim: Codable, Sendable, Identifiable, Equatable {
+    public let id: String
+    public let spaceId: String
+    public let missionId: String?
+    public let statement: String
+    public let claimType: String?
+    public let reviewState: String
+    public let confidence: Double?
+    public let sourceType: String?
+    public let modelId: String?
+    public let needsReviewReason: String?
+    public let needsReviewSince: String?
+    public let createdAt: String
+    public let supportCount: Int
+
+    /// Held, but something it rested on was withdrawn.
+    public var inDoubt: Bool { needsReviewSince != nil }
+
+    /// Accepting needs the person's own word when there is nothing to cite, or when the claim
+    /// is in doubt — the same rule the Android screen applies.
+    public var acceptNeedsAssertion: Bool { inDoubt || supportCount == 0 }
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case spaceId = "space_id"
+        case missionId = "mission_id"
+        case statement
+        case claimType = "claim_type"
+        case reviewState = "review_state"
+        case confidence
+        case sourceType = "source_type"
+        case modelId = "model_id"
+        case needsReviewReason = "needs_review_reason"
+        case needsReviewSince = "needs_review_since"
+        case createdAt = "created_at"
+        case supportCount = "support_count"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(String.self, forKey: .id)
+        spaceId = try values.decode(String.self, forKey: .spaceId)
+        missionId = try values.decodeIfPresent(String.self, forKey: .missionId)
+        statement = try values.decode(String.self, forKey: .statement)
+        claimType = try values.decodeIfPresent(String.self, forKey: .claimType)
+        reviewState = try values.decode(String.self, forKey: .reviewState)
+        confidence = try values.decodeIfPresent(Double.self, forKey: .confidence)
+        sourceType = try values.decodeIfPresent(String.self, forKey: .sourceType)
+        modelId = try values.decodeIfPresent(String.self, forKey: .modelId)
+        needsReviewReason = try values.decodeIfPresent(String.self, forKey: .needsReviewReason)
+        needsReviewSince = try values.decodeIfPresent(String.self, forKey: .needsReviewSince)
+        createdAt = try values.decode(String.self, forKey: .createdAt)
+        if let text = try? values.decodeIfPresent(String.self, forKey: .supportCount) {
+            supportCount = Int(text) ?? 0
+        } else {
+            supportCount = (try? values.decodeIfPresent(Int.self, forKey: .supportCount)) ?? 0
+        }
+    }
+}
+
+public struct ReviewQueue: Codable, Sendable, Equatable {
+    public let items: [ReviewClaim]
+}
