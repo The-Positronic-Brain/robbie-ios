@@ -1,11 +1,25 @@
-# Keeps dependencies patched. Grouped and capped so each week's updates stay reviewable.
+# Keeps dependencies patched without flooding CI: monthly, minor and patch updates grouped into one
+# pull request per ecosystem, major versions ignored (they are taken on purpose, as a change of
+# their own, not as a bot proposal). Security updates are separate and still open immediately.
 version: 2
 updates:
   - package-ecosystem: swift
     directory: /RobbieKit
-    schedule: { interval: weekly }
+    schedule: { interval: monthly }
     open-pull-requests-limit: 3
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
   - package-ecosystem: github-actions
     directory: /
-    schedule: { interval: weekly }
+    schedule: { interval: monthly }
     open-pull-requests-limit: 3
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
