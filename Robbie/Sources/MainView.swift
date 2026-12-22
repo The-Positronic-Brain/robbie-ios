@@ -1,5 +1,6 @@
 import RobbieKit
 import SwiftUI
+import UIKit
 
 /// Pairing, or the app (Android `MainActivity`), and what the scene's phases mean.
 struct MainView: View {
@@ -17,7 +18,12 @@ struct MainView: View {
         }
         .tint(Theme.primary)
         .background(Theme.background.ignoresSafeArea())
-        .task { await services.start() }
+        .task {
+            await services.start()
+            // A scene that was already active when this appeared never reports a change of phase,
+            // and yesterday's recordings would wait for one.
+            if UIApplication.shared.applicationState == .active { services.active() }
+        }
         .onChange(of: phase) { _, next in
             if next == .active { services.active() }
             if next == .background { services.background() }
