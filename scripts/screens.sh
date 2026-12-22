@@ -8,6 +8,8 @@ found = [d for runtime, ds in sorted(json.load(sys.stdin)['devices'].items()) if
 best = [d for d in found if 'Pro Max' in d['name']] or found
 print(best[-1]['udid'], best[-1]['name'].replace(' ', '-'))")
 id=${phone%% *}; echo "Simulator: $phone"
+# With a hardware keyboard connected the software one, which covers the screen, never shows.
+defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
 xcrun simctl boot "$id"; xcrun simctl bootstatus "$id" -b >/dev/null
 # The keyboard's one-time tip would cover the search screen.
 for domain in com.apple.keyboard.preferences com.apple.Preferences; do
@@ -21,7 +23,7 @@ ready="$(xcrun simctl get_app_container "$id" "$bundle" data)/Documents/screen-r
 SECONDS=0
 for look in light dark; do
   xcrun simctl ui "$id" appearance $look
-  for screen in pair home all-notes note written write inbox settings review known search graph missions new-mission mission questions suggestions delete-note; do
+  for screen in pair home all-notes note written write inbox settings review known search graph missions new-mission mission questions suggestions delete-note correct-last correct-long write-long new-mission-typing; do
     xcrun simctl terminate "$id" "$bundle" 2>/dev/null
     rm -f "$ready"
     if ! xcrun simctl launch "$id" "$bundle" -robbie-demo -robbie-screen $screen >/dev/null; then

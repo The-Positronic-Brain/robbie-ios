@@ -59,7 +59,8 @@ Run `xcodegen generate` again after pulling a change to `project.yml` or adding 
 A Debug build started with `-robbie-demo` runs on invented data with no server and no network.
 `-robbie-screen <name>` opens one screen: `pair`, `home`, `all-notes`, `note`, `written`,
 `write`, `inbox`, `settings`, `review`, `known`, `search`, `graph`, `missions`, `new-mission`,
-`mission`, `questions`, `suggestions`, `delete-note`. Neither is compiled into a Release build.
+`mission`, `questions`, `suggestions`, `delete-note`, and with the keyboard up `correct-last`,
+`correct-long`, `write-long`, `new-mission-typing`. Neither is compiled into a Release build.
 
 ### Tests
 

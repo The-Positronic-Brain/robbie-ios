@@ -16,6 +16,10 @@ enum DemoLaunch {
         return arguments[flag + 1]
     }
 
+    /// The screens that show typing with the keyboard up.
+    static var startsCorrecting: Bool { screen == "correct-last" || screen == "correct-long" }
+    private static var types: Bool { startsCorrecting || screen == "write-long" || screen == "new-mission-typing" }
+
     static func core() -> DemoCore? {
         guard arguments.contains("-robbie-demo") else { return nil }
         return DemoCore(paired: screen != "pair")
@@ -26,12 +30,15 @@ enum DemoLaunch {
         guard let screen else { return }
         // A screen in the middle of sliding in makes a poor picture.
         UIView.setAnimationsEnabled(false)
+        // What an earlier picture typed is not carried into this one.
+        WriteDraft.clear()
         let routes: [String: Route] = [
             "all-notes": .allNotes, "note": .note(DemoIds.voiceNote), "written": .note(DemoIds.writtenNote),
             "write": .write, "inbox": .inbox, "settings": .settings, "review": .review, "known": .known,
             "search": .search, "graph": .graph, "missions": .missions, "new-mission": .newMission,
             "mission": .mission(DemoIds.mission), "questions": .questions, "suggestions": .suggestions,
-            "delete-note": .note(DemoIds.voiceNote),
+            "delete-note": .note(DemoIds.voiceNote), "correct-last": .note(DemoIds.voiceNote),
+            "correct-long": .note(DemoIds.voiceNote), "write-long": .write, "new-mission-typing": .newMission,
         ]
         Task {
             let model = services.model
@@ -44,6 +51,12 @@ enum DemoLaunch {
                 model.askDelete(id, kind: noteKindAudio, spaceId: DemoIds.meridian, routeId: id)
             }
             guard await until({ loaded(screen, services) }) else { return }
+            if types {
+                guard await until({ !textViews().isEmpty }) else { return }
+                // All of the screen's fields, not only the first one built.
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                type(screen)
+            }
             // Long enough to be drawn.
             try? await Task.sleep(nanoseconds: 1_000_000_000)
             try? Data(screen.utf8).write(
@@ -57,7 +70,7 @@ enum DemoLaunch {
         let model = services.model
         switch screen {
         case "all-notes": return !model.allNotes.loading && !model.allNotes.page.items.isEmpty
-        case "note": return model.open != nil && !services.player.loading
+        case "note", "correct-last", "correct-long": return model.open != nil && !services.player.loading
         case "written": return model.written != nil
         case "inbox": return !model.notifications.isEmpty
         case "settings": return model.preferences != nil && !model.devices.isEmpty
@@ -70,6 +83,34 @@ enum DemoLaunch {
         case "suggestions": return model.suggestions != nil
         case "delete-note": return model.deletion != nil
         default: return true
+        }
+    }
+
+    /// The multi-line fields on screen, top to bottom.
+    @MainActor
+    private static func textViews() -> [UITextView] {
+        func inside(_ view: UIView) -> [UITextView] {
+            if let text = view as? UITextView, text.isEditable { return [text] }
+            return view.subviews.flatMap(inside)
+        }
+        let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
+        return windows.flatMap(inside).sorted {
+            $0.convert($0.bounds, to: nil).minY < $1.convert($1.bounds, to: nil).minY
+        }
+    }
+
+    /// Focuses the lowest field, cursor at its end, and types what the screen is meant to show.
+    @MainActor
+    private static func type(_ screen: String) {
+        guard let field = textViews().last else { return }
+        field.becomeFirstResponder()
+        field.selectedRange = NSRange(location: (field.text as NSString).length, length: 0)
+        let sentence = " Ines will bring the signed lease to Porto on Friday, and Lucia will check it."
+        switch screen {
+        case "correct-long": field.insertText(String(repeating: sentence, count: 7) + " The end.")
+        case "write-long": field.insertText(String(repeating: sentence + "\n", count: 14) + "The end.")
+        case "new-mission-typing": field.insertText("The lease is signed.\nThe keys are with Mariana.\nThe end.")
+        default: field.insertText(" The end.")
         }
     }
 

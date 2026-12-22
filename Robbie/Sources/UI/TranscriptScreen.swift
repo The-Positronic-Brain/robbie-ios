@@ -12,6 +12,7 @@ private let claimTypes = ["fact", "preference", "constraint", "assumption", "def
 struct TranscriptScreen: View {
     @Environment(AppServices.self) var services
     @Environment(RobbieModel.self) var model
+    @Environment(\.dynamicTypeSize) var typeSize
     var detail: AudioEvidenceDetail
     /// Nil where the note cannot be deleted.
     var onDelete: (() -> Void)?
@@ -38,10 +39,13 @@ struct TranscriptScreen: View {
             if detail.transcript.isEmpty {
                 untranscribed
             } else {
-                notices
+                if !noticesScroll { notices }
                 lines
             }
         }
+        #if DEBUG
+        .task { if DemoLaunch.startsCorrecting && !detail.transcript.isEmpty { startEditing() } }
+        #endif
         .navigationTitle(detail.title ?? untitledNote)
         .navigationBarBackButtonHidden(editing)
         .toolbar { toolbar }
@@ -110,6 +114,9 @@ struct TranscriptScreen: View {
         }
     }
 
+    /// With very large text the words above the lines would leave no room over the keyboard.
+    private var noticesScroll: Bool { editing && typeSize.isAccessibilitySize }
+
     @ViewBuilder private var notices: some View {
         if detail.diarizationUnavailable {
             Text("Speaker labels were asked for and could not be produced: this server has no diarizer configured. The words are all here.")
@@ -139,6 +146,7 @@ struct TranscriptScreen: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 4) {
+                    if noticesScroll { notices }
                     if !editing { NoteMissionsSection(noteId: detail.id, spaceId: detail.spaceId) }
                     ForEach(detail.transcript) { line in row(line).id(line.id) }
                     if !editing, let onDelete { DeleteNoteButton(action: onDelete) }

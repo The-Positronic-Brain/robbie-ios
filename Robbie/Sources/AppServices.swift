@@ -61,6 +61,7 @@ final class AppServices {
     func start() async {
         guard !started else { return }
         started = true
+        CaretFollower.shared.start()
         await prepare?()
         await model.start()
         watchNetwork()
