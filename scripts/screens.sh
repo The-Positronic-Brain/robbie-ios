@@ -23,18 +23,25 @@ ready="$(xcrun simctl get_app_container "$id" "$bundle" data)/Documents/screen-r
 SECONDS=0
 for look in light dark; do
   xcrun simctl ui "$id" appearance $look
-  for screen in pair home all-notes note written write inbox settings review known search graph missions new-mission mission questions suggestions delete-note correct-last correct-long write-long new-mission-typing; do
+  for screen in pair home all-notes note written write inbox settings review known search graph missions new-mission mission questions suggestions delete-note correct-last correct-long write-long write-long-ax new-mission-typing answer cite withdraw pairing-code; do
     xcrun simctl terminate "$id" "$bundle" 2>/dev/null
     rm -f "$ready"
-    if ! xcrun simctl launch "$id" "$bundle" -robbie-demo -robbie-screen $screen >/dev/null; then
+    size=(); [ $screen = write-long-ax ] && size=(-UIPreferredContentSizeCategoryName UICTContentSizeCategoryAccessibilityXXXL)
+    if ! xcrun simctl launch "$id" "$bundle" -robbie-demo -robbie-screen $screen ${size[@]+"${size[@]}"} >/dev/null; then
       echo "::error::$screen did not launch"; continue
     fi
-    # Less patience late in a run, which should end in about ten minutes.
-    tries=50; [ $SECONDS -gt 420 ] && tries=16
-    until [ "$(cat "$ready" 2>/dev/null)" = "$screen" ]; do
+    # Less patience late in a run, which should end in about fifteen minutes.
+    tries=60; [ $SECONDS -gt 600 ] && tries=30
+    until [ "$(head -n 1 "$ready" 2>/dev/null)" = "$screen" ]; do
       if [ $((tries -= 1)) -lt 0 ]; then echo "::error::$screen ($look) did not appear"; break; fi
       sleep 0.5
     done
+    # The typing screens also say where the cursor ended up.
+    caret=$(tail -n +2 "$ready" 2>/dev/null)
+    if [ -n "$caret" ]; then
+      echo "$screen ($look): $caret"
+      case $caret in *CARET-VISIBLE=no*) echo "::error::$screen ($look): the cursor is not visible" ;; esac
+    fi
     xcrun simctl io "$id" screenshot "$out/$screen-$look.png" >/dev/null 2>&1
     xcrun simctl spawn "$id" launchctl list | grep "$bundle" >/dev/null || echo "::error::$screen ($look) is not running"
   done

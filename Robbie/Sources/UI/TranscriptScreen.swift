@@ -44,7 +44,10 @@ struct TranscriptScreen: View {
             }
         }
         #if DEBUG
-        .task { if DemoLaunch.startsCorrecting && !detail.transcript.isEmpty { startEditing() } }
+        .task {
+            if DemoLaunch.startsCorrecting && !detail.transcript.isEmpty { startEditing() }
+            if DemoLaunch.startsCiting { citing = detail.transcript.last }
+        }
         #endif
         .navigationTitle(detail.title ?? untitledNote)
         .navigationBarBackButtonHidden(editing)
@@ -316,7 +319,8 @@ private struct EditableLine: View {
                 if showSpeaker {
                     TextField("Voice", text: $draft.speaker)
                         .font(RobbieFont.bodySmall)
-                        .textFieldStyle(.roundedBorder)
+                        .padding(8)
+                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.outline, lineWidth: 1))
                 }
                 if line.corrected {
                     // The server sees a line matching the model's output and clears its mark.

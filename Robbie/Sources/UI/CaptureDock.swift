@@ -64,7 +64,8 @@ private struct RecordingFields: View {
                     .frame(height: 40)
             }
             TextField("What is this about? (optional)", text: $controller.title)
-                .textFieldStyle(.roundedBorder)
+                .padding(10)
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.outline, lineWidth: 1))
                 .submitLabel(.done)
             // Off by default: it roughly doubles the server's work and most notes are one voice.
             Toggle(isOn: $controller.diarize) {

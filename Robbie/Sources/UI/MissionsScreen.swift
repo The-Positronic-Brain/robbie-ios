@@ -342,6 +342,17 @@ struct NewMissionScreen: View {
     private var problem: String? { missionDraftProblem(title: title, objective: objective) }
 
     var body: some View {
+        // The bar is below the scroll view, not over it, so that nothing typed hides behind it.
+        VStack(spacing: 0) {
+            page
+            bottomBar
+        }
+        .background(Theme.background)
+        .navigationTitle("New mission")
+        .navigationBarTitleDisplayMode(.large)
+    }
+
+    private var page: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 intro
@@ -354,10 +365,6 @@ struct NewMissionScreen: View {
             .padding(.bottom, 24)
         }
         .scrollDismissesKeyboard(.interactively)
-        .background(Theme.background)
-        .safeAreaInset(edge: .bottom) { bottomBar }
-        .navigationTitle("New mission")
-        .navigationBarTitleDisplayMode(.large)
     }
 
     /// The diamond it will be, in the state it will start in.
@@ -1005,6 +1012,9 @@ struct QuestionCard: View {
         .card(border: loop.proposedAnswer != nil ? Theme.primary : Theme.outlineVariant)
         .padding(.horizontal, 16)
         .padding(.vertical, 5)
+        #if DEBUG
+        .onAppear { if DemoLaunch.startsAnswering { answering = true } }
+        #endif
     }
 
     private func missionRow(_ title: String, _ id: String) -> some View {

@@ -18,11 +18,18 @@ enum DemoLaunch {
 
     /// The screens that show typing with the keyboard up.
     static var startsCorrecting: Bool { screen == "correct-last" || screen == "correct-long" }
-    private static var types: Bool { startsCorrecting || screen == "write-long" || screen == "new-mission-typing" }
+    static var startsAnswering: Bool { screen == "answer" }
+    static var startsCiting: Bool { screen == "cite" }
+    static var startsWithdrawing: Bool { screen == "withdraw" }
+    private static let typing = [
+        "correct-last", "correct-long", "write-long", "write-long-ax", "new-mission-typing", "answer", "cite",
+        "withdraw", "pairing-code",
+    ]
+    private static var unpaired: Bool { screen == "pair" || screen == "pairing-code" }
 
     static func core() -> DemoCore? {
         guard arguments.contains("-robbie-demo") else { return nil }
-        return DemoCore(paired: screen != "pair")
+        return DemoCore(paired: !unpaired)
     }
 
     @MainActor
@@ -38,12 +45,14 @@ enum DemoLaunch {
             "search": .search, "graph": .graph, "missions": .missions, "new-mission": .newMission,
             "mission": .mission(DemoIds.mission), "questions": .questions, "suggestions": .suggestions,
             "delete-note": .note(DemoIds.voiceNote), "correct-last": .note(DemoIds.voiceNote),
-            "correct-long": .note(DemoIds.voiceNote), "write-long": .write, "new-mission-typing": .newMission,
+            "correct-long": .note(DemoIds.voiceNote), "write-long": .write, "write-long-ax": .write,
+            "new-mission-typing": .newMission, "answer": .questions, "cite": .note(DemoIds.voiceNote),
+            "withdraw": .known,
         ]
         Task {
             let model = services.model
             // After the first refresh, so that the screen has something to open.
-            if screen != "pair" { guard await until({ model.settled }) else { return } }
+            if !unpaired { guard await until({ model.settled }) else { return } }
             if let route = routes[screen] { services.router.path = [route] }
             if screen == "delete-note" {
                 guard await until({ model.open != nil }) else { return }
@@ -51,15 +60,19 @@ enum DemoLaunch {
                 model.askDelete(id, kind: noteKindAudio, spaceId: DemoIds.meridian, routeId: id)
             }
             guard await until({ loaded(screen, services) }) else { return }
-            if types {
-                guard await until({ !textViews().isEmpty }) else { return }
-                // All of the screen's fields, not only the first one built.
-                try? await Task.sleep(nanoseconds: 500_000_000)
+            var result = screen
+            if typing.contains(screen) {
+                // All of the screen's fields, and a sheet's, not only the first one built.
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
                 type(screen)
+                // The keyboard up, the text laid out and the cursor brought into view.
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                result += "\n" + CaretFollower.shared.report()
+            } else {
+                // Long enough to be drawn.
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
             }
-            // Long enough to be drawn.
-            try? await Task.sleep(nanoseconds: 1_000_000_000)
-            try? Data(screen.utf8).write(
+            try? Data(result.utf8).write(
                 to: URL.documentsDirectory.appendingPathComponent("screen-ready"), options: .atomic
             )
         }
@@ -70,27 +83,28 @@ enum DemoLaunch {
         let model = services.model
         switch screen {
         case "all-notes": return !model.allNotes.loading && !model.allNotes.page.items.isEmpty
-        case "note", "correct-last", "correct-long": return model.open != nil && !services.player.loading
+        case "note", "correct-last", "correct-long", "cite": return model.open != nil && !services.player.loading
         case "written": return model.written != nil
         case "inbox": return !model.notifications.isEmpty
         case "settings": return model.preferences != nil && !model.devices.isEmpty
         case "review": return model.review != nil && !model.loadingReview
-        case "known": return model.known != nil && !model.loadingKnown
+        case "known", "withdraw": return model.known != nil && !model.loadingKnown
         case "graph": return model.graph != nil && !model.loadingGraph
         case "missions": return model.allMissions != nil
         case "mission": return model.mission?.mission.id == DemoIds.mission
-        case "questions": return model.openQuestions != nil
+        case "questions", "answer": return model.openQuestions != nil
         case "suggestions": return model.suggestions != nil
         case "delete-note": return model.deletion != nil
         default: return true
         }
     }
 
-    /// The multi-line fields on screen, top to bottom.
+    /// The fields on screen, top to bottom: the multi-line ones, or the single-line ones.
     @MainActor
-    private static func textViews() -> [UITextView] {
-        func inside(_ view: UIView) -> [UITextView] {
-            if let text = view as? UITextView, text.isEditable { return [text] }
+    private static func fields(multiline: Bool) -> [UIView] {
+        func inside(_ view: UIView) -> [UIView] {
+            if multiline, let text = view as? UITextView, text.isEditable { return [text] }
+            if !multiline, view is UITextField { return [view] }
             return view.subviews.flatMap(inside)
         }
         let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
@@ -99,17 +113,23 @@ enum DemoLaunch {
         }
     }
 
-    /// Focuses the lowest field, cursor at its end, and types what the screen is meant to show.
+    /// Focuses the field the screen is about, cursor at its end, and types into it.
     @MainActor
     private static func type(_ screen: String) {
-        guard let field = textViews().last else { return }
-        field.becomeFirstResponder()
-        field.selectedRange = NSRange(location: (field.text as NSString).length, length: 0)
+        // The pairing code is the second of the three; elsewhere it is the lowest multi-line one.
+        let found = screen == "pairing-code"
+            ? fields(multiline: false).dropFirst().first
+            : fields(multiline: true).last
+        guard let found, let field = found as? UITextInput & UIKeyInput else { return }
+        found.becomeFirstResponder()
+        field.selectedTextRange = field.textRange(from: field.endOfDocument, to: field.endOfDocument)
         let sentence = " Ines will bring the signed lease to Porto on Friday, and Lucia will check it."
         switch screen {
         case "correct-long": field.insertText(String(repeating: sentence, count: 7) + " The end.")
-        case "write-long": field.insertText(String(repeating: sentence + "\n", count: 14) + "The end.")
+        case "write-long", "write-long-ax":
+            field.insertText(String(repeating: sentence + "\n", count: 14) + "The end.")
         case "new-mission-typing": field.insertText("The lease is signed.\nThe keys are with Mariana.\nThe end.")
+        case "pairing-code": field.insertText("A1B2C")
         default: field.insertText(" The end.")
         }
     }

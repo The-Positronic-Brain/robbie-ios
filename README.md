@@ -60,7 +60,8 @@ A Debug build started with `-robbie-demo` runs on invented data with no server a
 `-robbie-screen <name>` opens one screen: `pair`, `home`, `all-notes`, `note`, `written`,
 `write`, `inbox`, `settings`, `review`, `known`, `search`, `graph`, `missions`, `new-mission`,
 `mission`, `questions`, `suggestions`, `delete-note`, and with the keyboard up `correct-last`,
-`correct-long`, `write-long`, `new-mission-typing`. Neither is compiled into a Release build.
+`correct-long`, `write-long`, `write-long-ax`, `new-mission-typing`, `answer`, `cite`,
+`withdraw`, `pairing-code`. Neither is compiled into a Release build.
 
 ### Tests
 

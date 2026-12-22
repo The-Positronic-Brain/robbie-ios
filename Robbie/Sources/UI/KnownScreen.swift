@@ -51,6 +51,9 @@ struct KnownScreen: View {
         }
         .robbieSnackbar()
         .onAppear { model.loadKnown() }
+        #if DEBUG
+        .task(id: beliefs?.count) { if DemoLaunch.startsWithdrawing { withdrawing = beliefs?.first } }
+        #endif
         .sheet(item: $withdrawing) { belief in
             WithdrawSheet(statement: belief.statement) { model.withdrawBelief(belief, reason: $0) }
         }
@@ -204,6 +207,10 @@ struct WithdrawSheet: View {
                 }
             }
         }
+        #if DEBUG
+        // The reason in one's own words is the field to picture.
+        .onAppear { if DemoLaunch.startsWithdrawing { chosen = Self.another } }
+        #endif
     }
 
     private func option(_ text: String) -> some View {
