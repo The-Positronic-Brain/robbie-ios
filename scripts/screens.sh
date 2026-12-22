@@ -1,0 +1,33 @@
+#!/bin/bash
+# Takes a picture of every screen of the demo in a simulator: scripts/screens.sh <Robbie.app> <folder>
+set -uo pipefail
+app=$1; out=$2; mkdir -p "$out"
+phone=$(xcrun simctl list devices available -j | python3 -c "
+import json, sys
+found = [d for runtime, ds in sorted(json.load(sys.stdin)['devices'].items()) if 'iOS' in runtime for d in ds if 'iPhone' in d['name']]
+best = [d for d in found if 'Pro Max' in d['name']] or found
+print(best[-1]['udid'], best[-1]['name'].replace(' ', '-'))")
+id=${phone%% *}; echo "Simulator: $phone"
+xcrun simctl boot "$id"; xcrun simctl bootstatus "$id" -b >/dev/null
+xcrun simctl status_bar "$id" override --time 9:41 --batteryLevel 100 --batteryState charged
+xcrun simctl install "$id" "$app" || exit 1
+bundle=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")
+for look in light dark; do
+  xcrun simctl ui "$id" appearance $look
+  for screen in pair home all-notes note written write inbox settings review known search graph missions new-mission mission questions suggestions; do
+    xcrun simctl terminate "$id" "$bundle" 2>/dev/null
+    if ! xcrun simctl launch "$id" "$bundle" -robbie-demo -robbie-screen $screen >/dev/null; then
+      echo "::error::$screen did not launch"; continue
+    fi
+    sleep 4
+    xcrun simctl io "$id" screenshot "$out/$screen-$look.png" >/dev/null 2>&1
+    xcrun simctl spawn "$id" launchctl list | grep -q "$bundle" || echo "::error::$screen ($look) is not running after 4 s"
+  done
+done
+for report in ~/Library/Logs/DiagnosticReports/Robbie*.ips; do
+  [ -e "$report" ] && echo "::error::crash: $(tail -n +2 "$report" | python3 -c "
+import json, sys
+r = json.load(sys.stdin); t = r['threads'][r.get('faultingThread', 0)]
+print(r.get('exception'), r.get('asi'), [f.get('symbol') for f in t['frames'][:14]])" | cut -c1-1500)"
+done
+exit 0

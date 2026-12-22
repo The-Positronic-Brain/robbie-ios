@@ -223,6 +223,13 @@ final class DemoBrain: @unchecked Sendable {
                 missionId: DemoIds.mission, title: "Ship the Meridian beta",
                 reason: SuggestionReason(kind: "terms", terms: ["beta", "plan"])
             )]
+        ), WaitingNote(
+            evidenceId: "demo-note-call", spaceId: DemoIds.halcyon, title: "Call with Mariana", kind: "audio",
+            createdAt: ago(3), excerpt: "Mariana prefers the invoices on the first working day.",
+            missions: [SuggestedMission(
+                missionId: "demo-mission-halcyon", title: "Close the Halcyon renewal",
+                reason: SuggestionReason(kind: "terms", terms: ["invoices"])
+            )]
         )]
     }
 
@@ -243,21 +250,35 @@ final class DemoBrain: @unchecked Sendable {
                 id: "demo-mission-porto", title: "Plan the week in Porto", state: "review",
                 spaceId: DemoIds.personal, updatedAt: ago(48)
             ),
+            MissionListItem(
+                id: "demo-mission-onboarding", title: "Write the Meridian welcome guide", state: "draft",
+                spaceId: DemoIds.meridian, objective: "A new person can start without a call.", updatedAt: ago(70),
+                openLoopCount: 0
+            ),
+            MissionListItem(
+                id: "demo-mission-flat", title: "Find a flat for the spring", state: "done",
+                spaceId: DemoIds.personal, updatedAt: ago(300)
+            ),
         ]
     }
 
     private func snapshot(_ id: String) -> MissionSnapshot? {
         guard let item = missions.first(where: { $0.id == id }) else { return nil }
         let mine = id == DemoIds.mission
+        let renewal = id == "demo-mission-halcyon"
         return MissionSnapshot(
             mission: Mission(
                 id: id, spaceId: item.spaceId ?? DemoIds.personal, title: item.title, objective: item.objective ?? "",
                 definitionOfDone: mine ? "Ten weekly users for a month." : nil, state: item.state,
+                stateReason: renewal ? "Waiting for the signed quote." : nil,
                 dueAt: item.dueAt, createdAt: ago(400), updatedAt: item.updatedAt
             ),
             version: 3, revision: 3,
             openLoops: loops.filter { $0.missionId == id }.map {
-                OpenLoop(id: $0.id, question: $0.question, proposedAnswer: $0.proposal?.answer)
+                OpenLoop(
+                    id: $0.id, question: $0.question, loopType: $0.loopType, blockedOn: $0.blockedOn, dueAt: $0.dueAt,
+                    proposedAnswer: $0.proposal?.answer, proposedAt: $0.proposal?.proposedAt
+                )
             },
             recentDecisions: mine
                 ? [MissionDecision(id: "demo-decision-1", title: "One plan", statement: "Keep one plan until ten customers.", decidedAt: ago(30))]
@@ -266,10 +287,17 @@ final class DemoBrain: @unchecked Sendable {
             claimsNeedingReview: mine
                 ? [MissionClaimInDoubt(id: "demo-claim-date", statement: "The beta is in December.", reason: "A newer note says January.")]
                 : [],
+            openContradictions: mine
+                ? [MissionContradiction(
+                    id: "demo-contradiction-1", claimAId: "demo-claim-beta", claimBId: "demo-claim-date",
+                    claimAStatement: "The beta starts in January.", claimBStatement: "The beta is in December."
+                )]
+                : [],
             linkedNotes: mine
                 ? [LinkedNote(evidenceId: DemoIds.voiceNote, title: "Stand-up with Lucia", kind: "audio", createdAt: ago(1))]
                 : [],
-            entities: mine ? [MissionEntity(id: "demo-entity-lucia", name: "Lucia", kind: "person")] : []
+            entities: mine ? [MissionEntity(id: "demo-entity-lucia", name: "Lucia", kind: "person")]
+                : renewal ? [MissionEntity(id: "demo-entity-mariana", name: "Mariana", kind: "person")] : []
         )
     }
 
@@ -290,6 +318,15 @@ final class DemoBrain: @unchecked Sendable {
                 id: "demo-loop-2", spaceId: DemoIds.meridian, missionId: DemoIds.mission,
                 missionTitle: "Ship the Meridian beta", question: "Is the import ready for large files?",
                 proposal: OpenLoopProposal(answer: "Not yet: files over 50 MB fail.", proposedAt: ago(5)), createdAt: ago(40)
+            ),
+            OpenLoopListItem(
+                id: "demo-loop-3", spaceId: DemoIds.halcyon, missionId: "demo-mission-halcyon",
+                missionTitle: "Close the Halcyon renewal", question: "Has the signed quote arrived?",
+                loopType: "waiting_on", blockedOn: "Mariana", dueAt: ago(24), createdAt: ago(100)
+            ),
+            OpenLoopListItem(
+                id: "demo-loop-4", spaceId: DemoIds.personal, question: "Which day does the train leave?",
+                createdAt: ago(27)
             ),
         ]
     }
@@ -314,6 +351,21 @@ final class DemoBrain: @unchecked Sendable {
                 needsReviewReason: "A newer note says January.", needsReviewSince: ago(1), createdAt: ago(200),
                 supportCount: 1, version: 2
             ),
+            ReviewClaim(
+                id: "demo-claim-invoice-new", spaceId: DemoIds.halcyon,
+                statement: "Halcyon pays invoices within thirty days.", claimType: "fact",
+                sourceType: "model", modelId: "demo-model", createdAt: ago(2), supportCount: 1, version: 1,
+                correctionOf: ClaimRef(claimId: "demo-claim-terms", statement: "Halcyon pays invoices within sixty days.")
+            ),
+            ReviewClaim(
+                id: "demo-claim-train", spaceId: DemoIds.personal, statement: "The train to Porto leaves on Friday.",
+                claimType: "fact", sourceType: "user", createdAt: ago(26), supportCount: 0, version: 1
+            ),
+            ReviewClaim(
+                id: "demo-claim-import", spaceId: DemoIds.meridian, statement: "The report must be finished first.",
+                claimType: "fact", reviewState: "accepted", needsReviewReason: "The note it came from was corrected.",
+                needsReviewSince: ago(1), createdAt: ago(100), supportCount: 1, version: 2, sourceCorrected: true
+            ),
         ]
     }
 
@@ -321,6 +373,7 @@ final class DemoBrain: @unchecked Sendable {
         [
             Belief(id: "demo-claim-plan", spaceId: DemoIds.meridian, missionId: DemoIds.mission, statement: "Meridian has one plan.", claimType: "fact", acceptedAt: ago(30)),
             Belief(id: "demo-claim-porto", spaceId: DemoIds.personal, statement: "The trip to Porto starts on a Friday.", claimType: "fact", acceptedAt: ago(26)),
+            Belief(id: "demo-claim-terms", spaceId: DemoIds.halcyon, statement: "Halcyon pays invoices within sixty days.", claimType: "fact", acceptedAt: ago(90)),
         ]
     }
 
@@ -345,8 +398,13 @@ final class DemoBrain: @unchecked Sendable {
             GraphNode(id: "demo-claim-date", kind: "claim", label: "The beta is in December.", spaceId: DemoIds.meridian, detail: "fact", reviewState: "accepted", needsReview: true),
             GraphNode(id: "demo-claim-porto", kind: "claim", label: "Porto starts on a Friday.", spaceId: DemoIds.personal, detail: "fact", reviewState: "accepted"),
             GraphNode(id: "demo-claim-invoice", kind: "claim", label: "Invoices on the first working day.", spaceId: DemoIds.halcyon, detail: "preference", reviewState: "proposed"),
+            GraphNode(id: "demo-claim-train", kind: "claim", label: "The train leaves on Friday.", spaceId: DemoIds.personal, detail: "fact", reviewState: "proposed"),
+            GraphNode(id: "demo-claim-terms", kind: "claim", label: "Halcyon pays within sixty days.", spaceId: DemoIds.halcyon, detail: "fact", reviewState: "accepted"),
         ]
         let edges = [
+            GraphEdge(source: "demo-claim-train", target: "demo-entity-porto", kind: "mentions"),
+            GraphEdge(source: "demo-claim-terms", target: "demo-entity-halcyon", kind: "mentions"),
+            GraphEdge(source: "demo-claim-terms", target: "demo-claim-invoice", kind: "contradicts"),
             GraphEdge(source: DemoIds.voiceNote, target: "demo-claim-beta", kind: "supports"),
             GraphEdge(source: DemoIds.writtenNote, target: "demo-claim-porto", kind: "supports"),
             GraphEdge(source: "demo-claim-beta", target: "demo-claim-date", kind: "contradicts"),
@@ -358,7 +416,16 @@ final class DemoBrain: @unchecked Sendable {
             GraphEdge(source: "demo-entity-mariana", target: "demo-entity-halcyon", kind: "depends_on"),
             GraphEdge(source: "demo-claim-porto", target: "demo-entity-porto", kind: "mentions"),
         ]
-        return BeliefGraph(nodes: nodes, edges: edges)
+        // Enough around the beta that some of it starts out of sight.
+        let details = (1...16).map { number in
+            GraphNode(
+                id: "demo-claim-check-\(number)", kind: "claim", label: "Beta checklist item \(number) is done.",
+                spaceId: DemoIds.meridian, detail: "fact",
+                reviewState: number == 16 ? "retracted" : "accepted"
+            )
+        }
+        let around = details.map { GraphEdge(source: $0.id, target: "demo-entity-meridian", kind: "mentions") }
+        return BeliefGraph(nodes: nodes + details, edges: edges + around)
     }
 
     // MARK: Search, inbox, settings
@@ -388,6 +455,12 @@ final class DemoBrain: @unchecked Sendable {
                 id: "demo-news-2", spaceId: DemoIds.halcyon, kind: "mission.blocked", title: "A mission is blocked",
                 body: "Close the Halcyon renewal", subjectType: "mission", subjectId: "demo-mission-halcyon",
                 interrupt: false, createdAt: ago(20), readAt: stamp("demo-news-2")
+            ),
+            BrainNotification(
+                id: "demo-news-3", spaceId: DemoIds.personal, kind: "claim.proposed", priority: "high",
+                title: "A claim is waiting for you", body: "The train to Porto leaves on Friday.",
+                subjectType: "claim", subjectId: "demo-claim-train",
+                interrupt: false, interruptReason: "quiet_hours", createdAt: ago(26), readAt: stamp("demo-news-3")
             ),
         ]
     }

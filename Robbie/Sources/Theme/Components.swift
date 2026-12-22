@@ -117,6 +117,8 @@ struct ErrorBanner: View {
 /// The message or the undo offer, on whichever screen is showing.
 private struct SnackbarModifier: ViewModifier {
     @Environment(RobbieModel.self) var model
+    /// Also says failures, for screens where a banner at the top may be far out of sight.
+    var errors = false
     @State var visible = false
 
     func body(content: Content) -> some View {
@@ -133,6 +135,8 @@ private struct SnackbarModifier: ViewModifier {
                     do { try await Task.sleep(nanoseconds: 10_000_000_000) } catch { return }
                     model.undoShown(undo)
                 }
+        } else if errors, let problem = model.error {
+            SnackbarBar(text: problem, action: "Dismiss") { model.dismissError() }
         } else if let message = model.message {
             SnackbarBar(text: message, action: nil, perform: {})
                 .task(id: message) {
@@ -171,5 +175,75 @@ private struct SnackbarBar: View {
 
 extension View {
     /// Shows the model's message and undo offer over this screen while it is the one in front.
-    func robbieSnackbar() -> some View { modifier(SnackbarModifier()) }
+    func robbieSnackbar(errors: Bool = false) -> some View { modifier(SnackbarModifier(errors: errors)) }
+}
+
+/// Children side by side, wrapping to the next line when they do not fit.
+struct FlowLayout: Layout {
+    var spacing: CGFloat = 8
+    var lineSpacing: CGFloat = 4
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let placed = arrange(subviews, width: proposal.width ?? .infinity)
+        return CGSize(width: proposal.width ?? placed.width, height: placed.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let placed = arrange(subviews, width: bounds.width)
+        for (view, frame) in zip(subviews, placed.frames) {
+            view.place(
+                at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+                proposal: ProposedViewSize(frame.size)
+            )
+        }
+    }
+
+    private func arrange(_ subviews: Subviews, width: CGFloat) -> (frames: [CGRect], width: CGFloat, height: CGFloat) {
+        var frames: [CGRect] = []
+        var x: CGFloat = 0, y: CGFloat = 0, line: CGFloat = 0, widest: CGFloat = 0
+        for view in subviews {
+            var size = view.sizeThatFits(.unspecified)
+            if size.width > width { size = view.sizeThatFits(ProposedViewSize(width: width, height: nil)) }
+            if x > 0 && x + size.width > width {
+                x = 0
+                y += line + lineSpacing
+                line = 0
+            }
+            frames.append(CGRect(origin: CGPoint(x: x, y: y), size: size))
+            x += size.width + spacing
+            widest = max(widest, x - spacing)
+            line = max(line, size.height)
+        }
+        return (frames, widest, y + line)
+    }
+}
+
+/// Holds a pull-to-refresh spinner while the model says it is still loading.
+@MainActor
+func waitWhile(_ busy: () -> Bool) async {
+    repeat {
+        do { try await Task.sleep(nanoseconds: 200_000_000) } catch { return }
+    } while busy()
+}
+
+/// A quiet line of text inside a list.
+struct QuietLine: View {
+    var text: String
+
+    var body: some View {
+        Text(text)
+            .font(RobbieFont.bodyMedium)
+            .foregroundStyle(Theme.onSurfaceVariant)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 4)
+    }
+}
+
+extension View {
+    /// The bordered card most lists are made of.
+    func card(border: Color = Theme.outlineVariant, width: CGFloat = 1, fill: Color = Theme.surface) -> some View {
+        background(fill, in: RoundedRectangle(cornerRadius: 18))
+            .overlay(RoundedRectangle(cornerRadius: 18).stroke(border, lineWidth: width))
+    }
 }

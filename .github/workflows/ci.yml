@@ -45,7 +45,13 @@ jobs:
 
   app:
     name: App builds for the simulator
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(github.ref == 'refs/heads/ios-port' && '["macos-latest", "macos-15"]' || '["macos-latest"]') }}
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write # ios-port only: the pictures go to the branch ci-screens
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - run: brew install xcodegen
@@ -54,4 +60,15 @@ jobs:
           python3 scripts/annotate.py xcodebuild build \
             -project Robbie.xcodeproj -scheme Robbie \
             -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO
+      - name: Pictures of every screen
+        if: github.ref == 'refs/heads/ios-port'
+        run: |
+          scripts/screens.sh build/Build/Products/Debug-iphonesimulator/Robbie.app "$RUNNER_TEMP/screens"
+          cd "$RUNNER_TEMP/screens"
+          sips -Z 1100 *.png >/dev/null
+          git init -q -b "ci-screens-${{ matrix.os }}"
+          git add .
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "Pictures of ${GITHUB_SHA::7}"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" HEAD

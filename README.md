@@ -14,10 +14,12 @@ The iPhone app, after the Android phone app:
   phone first and sent when there is a connection, to the organization you chose;
 - shows what needs you, your notes and what is still waiting on the phone;
 - plays a recording beside its transcript, lets you correct lines and cite one as a claim;
+- missions: the list, a new one, one in full with its notes, questions and history, and the notes
+  that may belong to them;
+- the belief map, per organization or all together, with filters, search and a list view (the
+  list is what opens under VoiceOver);
+- review of what agents propose, what you have accepted, search and the inbox;
 - settings for notifications and your devices; local notifications from the server's inbox.
-
-Missions, the belief map, review, "What I know", search and the inbox have their entry points and
-show a placeholder for now.
 
 ```
 RobbieKit/   wire client, queues, pairing, screen state. No UIKit, so it is testable anywhere.
@@ -89,7 +91,8 @@ Generated from the `info:` block in `project.yml`:
 - **Background work is weaker.** iOS runs background tasks when it chooses to. Sending also
   happens whenever the app is in front or the network returns.
 - **The queues are JSON manifests**, not SQLite.
-- **No share sheet target** yet: it needs a second target and an App Group.
+- **No share sheet target** yet: Android takes text and links shared into it, and here that needs
+  a second target.
 
 ## What has not been verified
 

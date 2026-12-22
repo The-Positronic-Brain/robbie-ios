@@ -144,6 +144,14 @@ public struct MissionContradiction: Codable, Sendable, Identifiable, Equatable {
         case claimAStatement = "claim_a_statement"
         case claimBStatement = "claim_b_statement"
     }
+
+    public init(id: String, claimAId: String, claimBId: String, claimAStatement: String, claimBStatement: String) {
+        self.id = id
+        self.claimAId = claimAId
+        self.claimBId = claimBId
+        self.claimAStatement = claimAStatement
+        self.claimBStatement = claimBStatement
+    }
 }
 
 public struct MissionArtifact: Codable, Sendable, Identifiable, Equatable {
