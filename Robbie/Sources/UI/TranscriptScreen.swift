@@ -370,6 +370,7 @@ private struct CiteSheet: View {
                 }
             }
         }
+        .presentationDetents([.medium, .large])
         .onAppear {
             statement = line.content
             missionId = model.missions.first?.id

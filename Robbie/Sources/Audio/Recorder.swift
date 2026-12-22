@@ -20,7 +20,13 @@ final class Recorder: Microphone {
         ]
         do {
             let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playAndRecord, mode: .spokenAudio, options: [.defaultToSpeaker, .allowBluetooth])
+            // The same option under the name the Xcode 26 SDK gives it.
+            #if compiler(>=6.2)
+            let bluetooth: AVAudioSession.CategoryOptions = .allowBluetoothHFP
+            #else
+            let bluetooth: AVAudioSession.CategoryOptions = .allowBluetooth
+            #endif
+            try session.setCategory(.playAndRecord, mode: .spokenAudio, options: [.defaultToSpeaker, bluetooth])
             try session.setActive(true)
             let recorder = try AVAudioRecorder(url: file, settings: settings)
             recorder.isMeteringEnabled = true

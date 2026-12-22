@@ -122,7 +122,8 @@ struct PairScreen: View {
                 .padding(.top, 8)
                 .accessibilityAddTraits(.isHeader)
             field("Server address") {
-                TextField("https://robbie.example.org", text: $server)
+                // Verbatim: a literal title is read as Markdown, which turns the address into a link.
+                TextField("Server address", text: $server, prompt: Text(verbatim: "https://robbie.example.org"))
                     .keyboardType(.URL)
                     .textContentType(.URL)
                     .textInputAutocapitalization(.never)

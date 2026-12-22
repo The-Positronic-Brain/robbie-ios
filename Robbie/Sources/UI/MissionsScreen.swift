@@ -722,7 +722,7 @@ private struct MoveSheet: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
+            FittedSheet {
                 VStack(alignment: .leading, spacing: 10) {
                     Text(explanation).font(RobbieFont.bodyMedium)
                     LabelledField(
@@ -745,7 +745,6 @@ private struct MoveSheet: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
     }
 }
 

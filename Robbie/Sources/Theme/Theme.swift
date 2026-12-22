@@ -29,7 +29,7 @@ enum Theme {
     static let background = Color.dynamic(0xF7FAFC, 0x070E20)
     static let onBackground = Color.dynamic(0x0B1638, 0xE3E8F0)
     static let surface = Color.dynamic(0xFFFFFF, 0x0B1638)
-    static let dock = Color.dynamic(0xFFFFFF, 0x0D1B41)
+    static let dock = Color.dynamic(0xEEEFF1, 0x0D1B41)
     static let onSurface = Color.dynamic(0x0B1638, 0xE3E8F0)
     static let surfaceVariant = Color.dynamic(0xE7ECF2, 0x1B2646)
     static let onSurfaceVariant = Color.dynamic(0x53627A, 0xA9B4C7)

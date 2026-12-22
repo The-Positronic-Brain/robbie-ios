@@ -45,7 +45,9 @@ struct WriteScreen: View {
         VStack(alignment: .leading, spacing: 12) {
             destination
             TextField("Title (optional)", text: title)
-                .textFieldStyle(.roundedBorder)
+                .padding(.horizontal, 13)
+                .frame(minHeight: 52)
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.outline, lineWidth: 1))
             editor
             notes
         }

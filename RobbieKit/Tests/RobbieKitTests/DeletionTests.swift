@@ -127,3 +127,13 @@ final class RetryTests: XCTestCase {
         XCTAssertEqual(rows.first { $0.id == "n2" }?.uploadId, "up")
     }
 }
+
+final class DestinationWordsTests: XCTestCase {
+
+    func testTheSecondLineSaysOnlyWhoSeesIt() {
+        let mine = Space(id: "p", name: "Ines", kind: "personal", role: "owner")
+        XCTAssertEqual(destinationWords(mine, locked: false).detail, "Only you")
+        XCTAssertEqual(destinationWords(space, locked: true).detail, "Shared")
+        XCTAssertNil(destinationWords(nil, locked: false).detail)
+    }
+}

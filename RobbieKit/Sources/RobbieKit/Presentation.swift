@@ -55,7 +55,7 @@ public func destinationWords(_ destination: Space?, locked: Bool) -> Destination
     return DestinationWords(
         label: destination.map { "Save to \($0.label)" }
             ?? (locked ? "Choose where afterwards" : "Choose where to save"),
-        detail: words,
+        detail: destination.map(audience),
         description: description
     )
 }

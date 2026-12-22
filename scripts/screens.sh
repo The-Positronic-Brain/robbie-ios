@@ -9,19 +9,32 @@ best = [d for d in found if 'Pro Max' in d['name']] or found
 print(best[-1]['udid'], best[-1]['name'].replace(' ', '-'))")
 id=${phone%% *}; echo "Simulator: $phone"
 xcrun simctl boot "$id"; xcrun simctl bootstatus "$id" -b >/dev/null
+# The keyboard's one-time tip would cover the search screen.
+for domain in com.apple.keyboard.preferences com.apple.Preferences; do
+  xcrun simctl spawn "$id" defaults write $domain DidShowContinuousPathIntroduction -bool true
+done
 xcrun simctl status_bar "$id" override --time 9:41 --batteryLevel 100 --batteryState charged
 xcrun simctl install "$id" "$app" || exit 1
 bundle=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")
+# The demo writes a screen's name here once it is up with its data.
+ready="$(xcrun simctl get_app_container "$id" "$bundle" data)/Documents/screen-ready"
+SECONDS=0
 for look in light dark; do
   xcrun simctl ui "$id" appearance $look
   for screen in pair home all-notes note written write inbox settings review known search graph missions new-mission mission questions suggestions delete-note; do
     xcrun simctl terminate "$id" "$bundle" 2>/dev/null
+    rm -f "$ready"
     if ! xcrun simctl launch "$id" "$bundle" -robbie-demo -robbie-screen $screen >/dev/null; then
       echo "::error::$screen did not launch"; continue
     fi
-    sleep 4
+    # Less patience late in a run, which should end in about ten minutes.
+    tries=50; [ $SECONDS -gt 420 ] && tries=16
+    until [ "$(cat "$ready" 2>/dev/null)" = "$screen" ]; do
+      if [ $((tries -= 1)) -lt 0 ]; then echo "::error::$screen ($look) did not appear"; break; fi
+      sleep 0.5
+    done
     xcrun simctl io "$id" screenshot "$out/$screen-$look.png" >/dev/null 2>&1
-    xcrun simctl spawn "$id" launchctl list | grep -q "$bundle" || echo "::error::$screen ($look) is not running after 4 s"
+    xcrun simctl spawn "$id" launchctl list | grep "$bundle" >/dev/null || echo "::error::$screen ($look) is not running"
   done
 done
 for report in ~/Library/Logs/DiagnosticReports/Robbie*.ips; do

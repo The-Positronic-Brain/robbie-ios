@@ -175,7 +175,7 @@ struct WithdrawSheet: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
+            FittedSheet {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("“\(statement)”").font(RobbieFont.bodyMedium)
                     Text(
@@ -204,7 +204,6 @@ struct WithdrawSheet: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
     }
 
     private func option(_ text: String) -> some View {

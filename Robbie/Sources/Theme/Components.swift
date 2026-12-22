@@ -247,3 +247,30 @@ extension View {
             .overlay(RoundedRectangle(cornerRadius: 18).stroke(border, lineWidth: width))
     }
 }
+
+/// The scrolling body of a sheet that is only as tall as what it says. Under a navigation bar
+/// the bar's height is added to it.
+struct FittedSheet<Content: View>: View {
+    @ViewBuilder var content: () -> Content
+    @State var height: CGFloat = 0
+
+    var body: some View {
+        GeometryReader { outer in
+            ScrollView {
+                content()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(measure)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .presentationDetents(height > 0 ? [.height(height + outer.safeAreaInsets.top)] : [.medium])
+        }
+    }
+
+    private var measure: some View {
+        GeometryReader { inner in
+            Color.clear
+                .onAppear { height = inner.size.height }
+                .onChange(of: inner.size.height) { _, next in height = next }
+        }
+    }
+}

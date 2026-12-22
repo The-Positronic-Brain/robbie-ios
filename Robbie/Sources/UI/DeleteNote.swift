@@ -32,15 +32,16 @@ struct DeleteNoteSheet: View {
     }
 
     private func content(_ asked: PendingDeletion) -> some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Delete this note?")
-                .font(RobbieFont.headlineSmall)
-                .accessibilityAddTraits(.isHeader)
-            ScrollView { words(asked) }
-            buttons(asked)
+        FittedSheet {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("Delete this note?")
+                    .font(RobbieFont.headlineSmall)
+                    .accessibilityAddTraits(.isHeader)
+                words(asked)
+                buttons(asked)
+            }
+            .padding(24)
         }
-        .padding(24)
-        .presentationDetents([.medium, .large])
         .interactiveDismissDisabled(asked.busy)
         .onAppear { onCancel = true }
         .onChange(of: asked.error) { _, error in

@@ -135,7 +135,7 @@ private struct SpaceSheet: View {
     var onPick: (String?) -> Void
 
     var body: some View {
-        ScrollView {
+        FittedSheet {
             VStack(alignment: .leading, spacing: 0) {
                 Text(title)
                     .font(RobbieFont.titleMedium)
@@ -156,7 +156,6 @@ private struct SpaceSheet: View {
             }
             .padding(.top, 16)
         }
-        .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
     }
 

@@ -128,11 +128,13 @@ func nodeStroke(_ width: CGFloat, _ outline: Outline = .solid) -> StrokeStyle {
 func drawIcon(
     _ context: GraphicsContext, _ icon: Lucide, center c: CGPoint, size: CGFloat, tint: Color, alpha: Double = 1
 ) {
-    var resolved = context.resolve(icon.image)
-    resolved.shading = .color(tint)
-    var faded = context
-    faded.opacity = alpha
-    faded.draw(resolved, in: CGRect(x: c.x - size / 2, y: c.y - size / 2, width: size, height: size))
+    let box = CGRect(x: c.x - size / 2, y: c.y - size / 2, width: size, height: size)
+    // The icon is the mask and the tint is what is painted: shading the resolved template image
+    // leaves it white in a Canvas, invisible on a pale fill.
+    var painted = context
+    painted.clipToLayer { mask in mask.draw(mask.resolve(icon.image), in: box) }
+    painted.opacity = alpha
+    painted.fill(Path(box), with: .color(tint))
 }
 
 /// A line between two nodes, trimmed back to their edges, with the kind's dash and end mark.

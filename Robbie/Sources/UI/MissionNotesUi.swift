@@ -281,16 +281,19 @@ struct EntitiesSheet: View {
                     }
                 }
         }
-        .presentationDetents([.medium, .large])
     }
 
-    @ViewBuilder private var list: some View {
-        if let entities, !entities.isEmpty {
-            List(entities) { row($0) }.listStyle(.plain)
-        } else {
-            Muted(text: entities == nil ? "Reading the names…" : "No people, projects or places are known here yet.")
-                .padding(20)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    private var list: some View {
+        FittedSheet {
+            if let entities, !entities.isEmpty {
+                VStack(spacing: 0) {
+                    ForEach(entities) { row($0) }
+                }
+                .padding(.horizontal, 20)
+            } else {
+                Muted(text: entities == nil ? "Reading the names…" : "No people, projects or places are known here yet.")
+                    .padding(20)
+            }
         }
     }
 
@@ -419,30 +422,33 @@ private struct AddToMissionSheet: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
         }
-        .presentationDetents([.medium, .large])
     }
 
-    @ViewBuilder private var list: some View {
-        if missions.isEmpty {
-            Muted(text: "No other open mission where this note is.")
-                .padding(20)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        } else {
-            List(missions) { mission in
-                Button {
-                    onPick(mission.id)
-                    dismiss()
-                } label: {
-                    Text(mission.title)
-                        .font(RobbieFont.bodyLarge)
-                        .foregroundStyle(Theme.onSurface)
-                        .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
-                        .contentShape(Rectangle())
+    private var list: some View {
+        FittedSheet {
+            if missions.isEmpty {
+                Muted(text: "No other open mission where this note is.").padding(20)
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(missions) { row($0) }
                 }
-                .buttonStyle(.plain)
+                .padding(.horizontal, 20)
             }
-            .listStyle(.plain)
         }
+    }
+
+    private func row(_ mission: MissionListItem) -> some View {
+        Button {
+            onPick(mission.id)
+            dismiss()
+        } label: {
+            Text(mission.title)
+                .font(RobbieFont.bodyLarge)
+                .foregroundStyle(Theme.onSurface)
+                .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 
