@@ -338,6 +338,13 @@ struct NewMissionScreen: View {
     @State var doneWhen = ""
     @State var start = true
     @State var tried = false
+    /// Chosen on this form; nil while it follows the list's filter.
+    @State var chosen: String?
+
+    private var space: Space? {
+        let id = chosen ?? newMissionSpace(model.spaces, filter: model.viewFilter, destination: model.destination?.id)
+        return model.spaces.first { $0.id == id }
+    }
 
     private var problem: String? { missionDraftProblem(title: title, objective: objective) }
 
@@ -357,7 +364,7 @@ struct NewMissionScreen: View {
             VStack(alignment: .leading, spacing: 14) {
                 intro
                 if let error = model.error { ErrorBanner(text: error) }
-                DestinationChip(destination: model.destination)
+                organization
                 fields
                 startToggle
             }
@@ -365,6 +372,17 @@ struct NewMissionScreen: View {
             .padding(.bottom, 24)
         }
         .scrollDismissesKeyboard(.interactively)
+    }
+
+    @ViewBuilder private var organization: some View {
+        if offersDestinationChoice(model.spaces) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Organization")
+                    .font(RobbieFont.labelMedium)
+                    .foregroundStyle(Theme.onSurfaceVariant)
+                DestinationChip(destination: space, onChoose: { chosen = $0 })
+            }
+        }
     }
 
     /// The diamond it will be, in the state it will start in.
@@ -434,7 +452,9 @@ struct NewMissionScreen: View {
         tried = true
         guard problem == nil else { return }
         let router = router
-        model.createMission(title: title, objective: objective, definitionOfDone: doneWhen, start: start) {
+        model.createMission(
+            title: title, objective: objective, definitionOfDone: doneWhen, start: start, spaceId: space?.id
+        ) {
             router.close(.newMission)
         }
     }

@@ -354,3 +354,25 @@ final class SpacesTests: XCTestCase {
         XCTAssertFalse(fence.holds(1))
     }
 }
+
+final class NewMissionSpaceTests: XCTestCase {
+
+    private let spaces = [
+        Space(id: "p", name: "Ines", kind: "personal", role: "owner"),
+        Space(id: "m", name: "Meridian", kind: "project", role: "owner"),
+        Space(id: "r", name: "Halcyon", kind: "project", role: "reader"),
+    ]
+
+    func testItStartsInTheOrganizationTheFilterShows() {
+        XCTAssertEqual(newMissionSpace(spaces, filter: "m", destination: "p"), "m")
+        XCTAssertEqual(newMissionSpace(spaces, filter: nil, destination: "p"), "p")
+        XCTAssertEqual(newMissionSpace(spaces, filter: "r", destination: "p"), "p")
+        XCTAssertNil(newMissionSpace(spaces, filter: nil, destination: nil))
+    }
+
+    func testTheConfirmationNamesIt() {
+        XCTAssertEqual(missionCreated(in: spaces[1]), "Mission created in Meridian.")
+        XCTAssertEqual(missionCreated(in: spaces[0]), "Mission created in Personal.")
+        XCTAssertEqual(missionCreated(in: nil), "Mission created.")
+    }
+}

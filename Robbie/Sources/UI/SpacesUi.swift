@@ -10,6 +10,8 @@ struct DestinationChip: View {
     var destination: Space?
     /// Names a capture already under way, which cannot be redirected.
     var locked = false
+    /// For a form with its own choice; nil changes where recordings go.
+    var onChoose: ((String) -> Void)?
     @State var choosing = false
 
     var body: some View {
@@ -27,7 +29,8 @@ struct DestinationChip: View {
         .disabled(locked)
         .sheet(isPresented: $choosing) {
             SpaceSheet(title: "Save to", options: model.spaces.writable(), selected: destination?.id) { id in
-                if let id { model.chooseDestination(id) }
+                guard let id else { return }
+                if let onChoose { onChoose(id) } else { model.chooseDestination(id) }
             }
         }
     }

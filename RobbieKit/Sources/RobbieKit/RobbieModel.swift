@@ -1517,11 +1517,15 @@ public final class RobbieModel {
         }
     }
 
+    /// `spaceId` is the form's own choice: it never moves the recording destination.
     public func createMission(
-        title: String, objective: String, definitionOfDone: String, start: Bool,
+        title: String, objective: String, definitionOfDone: String, start: Bool, spaceId: String? = nil,
         onQueued: @escaping @MainActor () -> Void
     ) {
-        guard let target = captureTarget() else { return }
+        guard let target = core.accounts.newMissionTarget(spaceId, deviceId: core.session?.deviceId) else {
+            error = nowhereToWrite
+            return
+        }
         let command = missionCreateCommand(
             spaceId: target.spaceId, title: title, objective: objective,
             definitionOfDone: definitionOfDone, startAfterCreate: start
@@ -1533,7 +1537,8 @@ public final class RobbieModel {
                 return
             }
             onQueued()
-            sendQueued(command, sent: "Mission created.", reload: { [weak self] in
+            let sent = missionCreated(in: spaces.first { $0.id == target.spaceId })
+            sendQueued(command, sent: sent, reload: { [weak self] in
                 self?.loadMissions(keepError: $0)
             }, alreadyQueued: true)
         }

@@ -42,6 +42,16 @@ extension Array where Element == Space {
     public func writable() -> [Space] { filter(\.isWritable) }
 }
 
+/// Where a new mission starts: the one organization the list is filtered to, if it can be
+/// written to; otherwise where recordings go.
+public func newMissionSpace(_ spaces: [Space], filter: String?, destination: String?) -> String? {
+    spaces.writable().contains { $0.id == filter } ? filter : destination
+}
+
+public func missionCreated(in space: Space?) -> String {
+    space.map { "Mission created in \($0.label)." } ?? "Mission created."
+}
+
 /// The space the graph shows, or nil for all of them.
 public func graphChoice(_ spaces: [Space], stored: String?) -> String? {
     if stored == graphAll && spaces.count > 1 { return nil }
@@ -438,6 +448,15 @@ public final class AccountStore: @unchecked Sendable {
         let book = self.book
         guard let account = book.current, book.spaces.writable().contains(where: { $0.id == spaceId }) else { return nil }
         return CaptureTarget(accountId: account, spaceId: spaceId, missionId: missionId)
+    }
+
+    /// Where a new mission goes: the space its form shows, or nowhere if that one cannot be
+    /// written to. A form that shows none is treated as a capture.
+    public func newMissionTarget(_ spaceId: String?, deviceId: String?) -> CaptureTarget? {
+        guard let spaceId else { return captureTarget(deviceId) }
+        let book = self.book
+        guard let account = book.current, book.spaces.writable().contains(where: { $0.id == spaceId }) else { return nil }
+        return CaptureTarget(accountId: account, spaceId: spaceId)
     }
 
     /// The target for something the signed-in person says is theirs: the private space, or

@@ -246,4 +246,45 @@ final class RobbieModelTests: XCTestCase {
         XCTAssertEqual(model.notes.map(\.id), ["ev-1"])
     }
 
+
+    func testAMissionMadeOnTheFormGoesWhereTheFormSaysAndMovesNothingElse() async throws {
+        server.handler.value = { request in
+            let session = #"{"device_id":"device-1","organization_id":"org-1","access_token":"t1","expires_in":3600}"#
+            let spaces = """
+                {"user":{"id":"ines","display_name":"Ines"},"device_id":"device-1","organizations":[],
+                 "spaces":[{"id":"ines-private","name":"Ines","kind":"personal","role":"owner"},
+                           {"id":"meridian","name":"Meridian","kind":"project","role":"owner"}]}
+                """
+            switch request.path {
+            case "/v1/devices/enroll", "/v1/devices/tokens": return (200, session)
+            case "/v1/devices/challenges": return (200, #"{"nonce":"n","expires_in":60}"#)
+            case "/v1/me": return (200, spaces)
+            case "/v1/client-commands/batch":
+                let batch = try JSONDecoder().decode(ClientCommandBatch.self, from: request.body)
+                let results = batch.commands
+                    .map { #"{"client_command_id":"\#($0.clientCommandId)","status":"accepted"}"# }
+                return (200, #"{"results":[\#(results.joined(separator: ","))]}"#)
+            default: return (200, #"{"items":[]}"#)
+            }
+        }
+        let model = await paired()
+        model.chooseDestination("ines-private")
+        model.createMission(
+            title: "Lease", objective: "Sign it", definitionOfDone: "", start: false, spaceId: "meridian"
+        ) {}
+        await model.settle()
+        XCTAssertEqual(model.message, "Mission created in Meridian.")
+        XCTAssertEqual(model.destination?.id, "ines-private")
+        let sent = try XCTUnwrap(server.requests("/v1/client-commands/batch").first)
+        let batch = try JSONDecoder().decode(ClientCommandBatch.self, from: sent.body)
+        XCTAssertEqual(batch.commands.map(\.spaceId), ["meridian"])
+
+        model.createMission(
+            title: "Lease", objective: "Sign it", definitionOfDone: "", start: false, spaceId: "somebody-elses"
+        ) { XCTFail("queued for a space that cannot be written to") }
+        await model.settle()
+        XCTAssertNotNil(model.error)
+        XCTAssertEqual(server.requests("/v1/client-commands/batch").count, 1)
+    }
+
 }
