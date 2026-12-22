@@ -140,6 +140,9 @@ public func inQueueOrder(_ a: PendingCommand, _ b: PendingCommand) -> Bool {
 /// The decisions queue on disk, sent rows included. Android's `CommandDao`.
 public actor CommandStore {
 
+    /// Held while commands are on the way, so that a deletion waits for their answer.
+    public nonisolated let sending = AsyncLock()
+
     private let manifest: URL
     /// Empty, and never saved, while the manifest cannot be read.
     private var commands: [PendingCommand]
@@ -229,6 +232,9 @@ public actor CommandStore {
     public func markDeferred(id: String, error: String) {
         update(id) { $0.attempts += 1; $0.lastError = error }
     }
+
+    /// Recorded before a command leaves, so that one whose answer was lost is known to have.
+    public func markSubmitted(id: String) { update(id) { $0.attempts = max($0.attempts, 1) } }
 
     public func setEvidence(id: String, evidenceId: String) { update(id) { $0.evidenceId = evidenceId } }
     public func setDecisionVersion(id: String, version: Int) { update(id) { $0.decisionVersion = version } }

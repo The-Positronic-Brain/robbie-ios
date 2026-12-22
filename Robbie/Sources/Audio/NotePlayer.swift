@@ -36,6 +36,8 @@ final class NotePlayer: NSObject, AVAudioPlayerDelegate {
             }
             guard mine == generation else { return }
             let audio = await Task.detached { playableAudio(data) }.value
+            // Released while converting, as a deleted note's is: nothing is written to disk.
+            guard mine == generation else { return }
             guard let audio else {
                 fail(mine, "This recording's format cannot be played on this phone.")
                 return

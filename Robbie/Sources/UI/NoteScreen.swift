@@ -17,11 +17,32 @@ struct NoteScreen: View {
         return mine ? note : nil
     }
 
+    /// A recording or written note of this screen that is still only on this phone.
+    private var unsent: LocalNote? { model.local.first { !$0.sent && $0.rowId == evidenceId } }
+
+    /// The id the server knows the shown note by, once something is shown.
+    private var shownId: String? {
+        if unsent != nil { return nil }
+        if let written { return written.id }
+        return model.open?.id == evidenceId ? evidenceId : nil
+    }
+
+    private func deleteAction(_ kind: String, _ spaceId: String) -> (() -> Void)? {
+        if let unsent {
+            return { model.askDeleteUnsent(unsent.rowId, kind: kind, spaceId: spaceId) }
+        }
+        guard let shownId, model.mayDelete(shownId) else { return nil }
+        return { model.askDelete(shownId, kind: kind, spaceId: spaceId, routeId: evidenceId) }
+    }
+
     var body: some View {
         content
             .background(Theme.background)
             .navigationBarTitleDisplayMode(.inline)
             .task(id: evidenceId) { await load() }
+            .task(id: shownId) {
+                if let shownId { model.loadDeletion(shownId) }
+            }
             .onChange(of: gone) { _, isGone in
                 // Nothing of a note that is gone goes on playing.
                 if isGone { services.player.release() }
@@ -31,9 +52,9 @@ struct NoteScreen: View {
 
     @ViewBuilder private var content: some View {
         if let written {
-            WrittenNoteScreen(note: written)
+            WrittenNoteScreen(note: written, onDelete: deleteAction(noteKindText, written.spaceId))
         } else if let detail = model.open, detail.id == evidenceId {
-            TranscriptScreen(detail: detail)
+            TranscriptScreen(detail: detail, onDelete: deleteAction(noteKindAudio, detail.spaceId))
         } else {
             LoadingNote(gone: gone)
         }

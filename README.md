@@ -19,6 +19,8 @@ The iPhone app, after the Android phone app:
 - the belief map, per organization or all together, with filters, search and a list view (the
   list is what opens under VoiceOver);
 - review of what agents propose, what you have accepted, search and the inbox;
+- deletes a note, saying first what goes with it (where the server allows it; backups on the
+  server keep it until they expire), and sends a refused recording again;
 - settings for notifications and your devices; local notifications from the server's inbox.
 
 ```
@@ -57,7 +59,7 @@ Run `xcodegen generate` again after pulling a change to `project.yml` or adding 
 A Debug build started with `-robbie-demo` runs on invented data with no server and no network.
 `-robbie-screen <name>` opens one screen: `pair`, `home`, `all-notes`, `note`, `written`,
 `write`, `inbox`, `settings`, `review`, `known`, `search`, `graph`, `missions`, `new-mission`,
-`mission`, `questions`, `suggestions`. Neither is compiled into a Release build.
+`mission`, `questions`, `suggestions`, `delete-note`. Neither is compiled into a Release build.
 
 ### Tests
 

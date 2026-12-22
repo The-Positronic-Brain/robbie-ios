@@ -13,6 +13,8 @@ struct TranscriptScreen: View {
     @Environment(AppServices.self) var services
     @Environment(RobbieModel.self) var model
     var detail: AudioEvidenceDetail
+    /// Nil where the note cannot be deleted.
+    var onDelete: (() -> Void)?
 
     @State var editing = false
     @State var drafts: [String: TranscriptEdit] = [:]
@@ -100,7 +102,11 @@ struct TranscriptScreen: View {
                     : "A worker is queued to transcribe this. The recording is already saved and can be played now.",
                 outline: failed ? .solid : .dashed
             )
-            NoteMissionsSection(noteId: detail.id, spaceId: detail.spaceId).padding(.horizontal, 16)
+            VStack(alignment: .leading, spacing: 0) {
+                NoteMissionsSection(noteId: detail.id, spaceId: detail.spaceId)
+                if let onDelete { DeleteNoteButton(action: onDelete) }
+            }
+            .padding(.horizontal, 16)
         }
     }
 
@@ -135,6 +141,7 @@ struct TranscriptScreen: View {
                 LazyVStack(alignment: .leading, spacing: 4) {
                     if !editing { NoteMissionsSection(noteId: detail.id, spaceId: detail.spaceId) }
                     ForEach(detail.transcript) { line in row(line).id(line.id) }
+                    if !editing, let onDelete { DeleteNoteButton(action: onDelete) }
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)

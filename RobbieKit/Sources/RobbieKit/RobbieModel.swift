@@ -50,6 +50,29 @@ public struct AllNotes: Sendable, Equatable {
     public var moreFailed = false
 }
 
+public struct Deletable: Equatable, Sendable {
+    public var evidenceId: String
+    public var preview: DeletionPreview
+}
+
+public struct PendingDeletion: Equatable, Sendable {
+    /// The evidence id, or this phone's row id while `preview` is nil.
+    public var id: String
+    public var kind: String
+    public var spaceId: String
+    /// Nil for something that has not been sent.
+    public var preview: DeletionPreview?
+    /// Every id its screen may be open under.
+    public var shownAs: Set<String>
+    public var busy = false
+    public var error: String?
+}
+
+/// Filled by a cache write, which cannot return anything.
+private final class Missing: @unchecked Sendable {
+    var ids: [String] = []
+}
+
 @MainActor
 @Observable
 public final class RobbieModel {
@@ -87,6 +110,12 @@ public final class RobbieModel {
     public private(set) var knownMissesRecent = false
     public private(set) var searchQuery = ""
     public private(set) var searchHits: [SearchHit] = []
+    /// What deleting the open note would do, once the server has said.
+    public private(set) var deletable: Deletable?
+    /// The deletion being confirmed.
+    public private(set) var deletion: PendingDeletion?
+    /// The ids a note just deleted was shown under: its screen closes.
+    public private(set) var deleted: Set<String> = []
     public private(set) var searchDegraded: [String] = []
     public private(set) var searching = false
     public private(set) var searched = false
@@ -320,10 +349,129 @@ public final class RobbieModel {
     /// Deletes a recording this phone still holds.
     public func discard(_ note: OutboxNote) {
         launch { [self] in
-            await core.outbox.discard(id: note.id)
+            _ = await core.uploader.delete(id: note.id)
             await reloadQueues()
         }
     }
+
+    /// Tries a refused recording once more, from the beginning.
+    public func sendAgain(_ id: String) {
+        let started = pairing
+        launch { [self] in
+            await core.outbox.retry(id: id)
+            core.hooks.scheduleUpload()
+            await sendWhatIsWaiting(started)
+        }
+    }
+
+    // MARK: Deleting a note
+
+    /// Whether the open note may be deleted. Not knowing, or an older server, offers nothing.
+    public func loadDeletion(_ evidenceId: String) {
+        let started = pairing
+        guard let client = core.client() else { return }
+        launch { [self] in
+            guard let preview = try? await client.deletionPreview(evidenceId), started == pairing else { return }
+            deletable = Deletable(evidenceId: evidenceId, preview: preview)
+        }
+    }
+
+    public func mayDelete(_ evidenceId: String) -> Bool {
+        deletable?.evidenceId == evidenceId && deletable?.preview.canDelete == true
+    }
+
+    public func askDelete(_ evidenceId: String, kind: String, spaceId: String, routeId: String) {
+        let started = pairing
+        guard let client = core.client() else { return }
+        launch { [self] in
+            // Asked again, so the dialog counts what is true now.
+            var preview = try? await client.deletionPreview(evidenceId)
+            if preview == nil, deletable?.evidenceId == evidenceId { preview = deletable?.preview }
+            guard started == pairing, let preview else { return }
+            deletable = Deletable(evidenceId: evidenceId, preview: preview)
+            deletion = preview.canDelete ? PendingDeletion(
+                id: evidenceId, kind: kind, spaceId: spaceId, preview: preview, shownAs: [evidenceId, routeId]
+            ) : nil
+        }
+    }
+
+    /// For something that has not been sent, by its row on this phone.
+    public func askDeleteUnsent(_ rowId: String, kind: String, spaceId: String) {
+        deletion = PendingDeletion(id: rowId, kind: kind, spaceId: spaceId, preview: nil, shownAs: [rowId])
+    }
+
+    public func cancelDeletion() {
+        if deletion?.busy != true { deletion = nil }
+    }
+
+    public func confirmDeletion() {
+        guard var asked = deletion, !asked.busy else { return }
+        let started = pairing
+        asked.busy = true
+        asked.error = nil
+        deletion = asked
+        launch { [self, asked] in
+            do {
+                if asked.preview != nil {
+                    guard let client = core.client() else { return deletionFailed(started, "Connect to delete this note.", asked) }
+                    try await client.deleteNote(asked.id)
+                    if started != pairing { return }
+                    await leftThePhone(asked.id, account: core.accounts.current)
+                    finishDeletion(asked)
+                    refresh()
+                    if allNotes.opened { reloadNotes() }
+                    return
+                }
+                let removal = asked.kind == noteKindText
+                    ? await core.commandSender.delete(id: asked.id)
+                    : await core.uploader.delete(id: asked.id)
+                if started != pairing { return }
+                switch removal {
+                case .erased:
+                    await reloadQueues()
+                    finishDeletion(asked)
+                case .unsure:
+                    deletionFailed(started, "It may already have reached the server. Connect to delete it.", asked)
+                case .sent(let evidenceId):
+                    // It did arrive: the server's deletion, and its own words, apply.
+                    await reloadQueues()
+                    guard let client = core.client() else { return deletionFailed(started, "Connect to delete it.", asked) }
+                    let preview = try await client.deletionPreview(evidenceId)
+                    var dialog = asked
+                    dialog.id = evidenceId
+                    dialog.preview = preview
+                    dialog.shownAs.insert(evidenceId)
+                    deletionFailed(
+                        started,
+                        preview.canDelete
+                            ? "It had already been sent. Deleting it now erases it on the server."
+                            : "It had already been sent, and you may not delete it there.",
+                        dialog
+                    )
+                }
+            } catch {
+                deletionFailed(started, deletionProblem(error), asked)
+            }
+        }
+    }
+
+    private func deletionFailed(_ started: Int64, _ words: String, _ dialog: PendingDeletion) {
+        guard started == pairing else { return }
+        var shown = dialog
+        shown.busy = false
+        shown.error = words
+        deletion = shown
+    }
+
+    private func finishDeletion(_ done: PendingDeletion) {
+        closeDetail()
+        deletion = nil
+        deleted = done.shownAs
+        message = "Note deleted"
+    }
+
+    /// The screen of the deleted note has closed.
+    public func deletionShown() { deleted = [] }
 
     public func dismissCommand(_ command: PendingCommand) {
         guard command.state == .refused else { return }
@@ -452,10 +600,11 @@ public final class RobbieModel {
 
     private func showHomeNotes(_ client: BrainClient, _ started: Int64, _ scope: Scope, _ home: HomeNotes) async {
         let account = core.accounts.current
+        let missing = Missing()
         if let account {
             for (space, page) in home.pages {
                 await core.cacheIfCurrent(started, scope.version) { [cache = core.cache] in
-                    await cache.putNoteItems(
+                    missing.ids += await cache.putNoteItems(
                         account: account, spaceId: space, page.items,
                         complete: page.nextCursor == nil, authoritative: page.source == .server
                     )
@@ -473,8 +622,24 @@ public final class RobbieModel {
         await reloadQueues()
         if let account, home.source == .server, verifyOpened.due(nowMs()) {
             let listed = Set(items.map(\.id))
-            launch { [cache = core.cache] in
-                await cache.forgetDeleted(account: account, listed: listed) { _ = try await client.note($0) }
+            launch { [self] in
+                let gone = await core.cache.forgetDeleted(account: account, listed: listed) {
+                    _ = try await client.note($0)
+                }
+                for id in gone { await leftThePhone(id, account: account) }
+            }
+        }
+        // Gone from the list: ask before taking its audio and anything queued about it.
+        if !missing.ids.isEmpty {
+            let ids = missing.ids
+            launch { [self] in
+                for id in ids {
+                    do {
+                        _ = try await client.note(id)
+                    } catch let failure as BrainError where failure.status == 404 {
+                        if current(started, scope) { await leftThePhone(id, account: account) }
+                    } catch {}
+                }
             }
         }
     }
@@ -697,14 +862,35 @@ public final class RobbieModel {
             undo = nil
             openingNote = false
         }
-        let mine = local.filter { $0.item.id == id }.map(\.item)
+        await leftThePhone(id, account: account)
+    }
+
+    /// Off the screens, the queues and the cache. The server no longer has it.
+    private func leftThePhone(_ id: String, account: String?) async {
+        let spaceId = (notes + allNotes.page.items).first { $0.id == id }?.spaceId
+        // A refresh already under way was asked before this and must not put it back.
+        await homeLatest.publish(homeLatest.begin()) {}
+        if let spaceId, notes.contains(where: { $0.id == id }) { noteTotals[spaceId, default: 1] -= 1 }
         notes = notes.filter { $0.id != id }
+        let listed = allNotes.page.items.count
         allNotes.page.items = allNotes.page.items.filter { $0.id != id }
+        allNotes.page.total -= listed - allNotes.page.items.count
         suggestions = suggestions?.filter { $0.evidenceId != id }
+        searchHits = searchHits.filter { $0.evidenceId != id }
+        graph?.nodes.removeAll { $0.id == id }
+        graph?.edges.removeAll { $0.source == id || $0.target == id }
+        graphLayout[id] = nil
+        mission?.linkedNotes?.removeAll { $0.evidenceId == id }
+        mission?.suggestedNotes.removeAll { $0.evidenceId == id }
+        notifications = []
+        unreadCount = 0
+        if deletable?.evidenceId == id { deletable = nil }
         core.hooks.deletePlaybackFile(evidenceId: id)
-        await confirmListed(core.outbox, core.commands, mine)
-        if let account { await core.cache.forgetNote(account: account, id: id) }
+        // Any of them may quote the note.
+        core.hooks.cancelAllNotifications()
+        await eraseFromPhone(id, outbox: core.outbox, commands: core.commands, cache: core.cache, account: account)
         await reloadQueues()
+        loadInbox()
     }
 
     /// Whether a written note still being processed can be read yet: drive it with `askAgain`.
@@ -1732,6 +1918,9 @@ public final class RobbieModel {
         knownMissesRecent = false
         searchQuery = ""
         searchHits = []
+        deletable = nil
+        deletion = nil
+        deleted = []
         searchDegraded = []
         searching = false
         searched = false

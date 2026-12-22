@@ -188,4 +188,62 @@ final class RobbieModelTests: XCTestCase {
         XCTAssertEqual(rows.first?.accountId, "ines")
         XCTAssertEqual(model.queued.map(\.id), ["old"])
     }
+
+    /// A written note on the home list, with the given answers about deleting it.
+    private func serving(preview: (Int, String), delete: (Int, String) = (200, "{}")) {
+        let gone = Box(false)
+        server.handler.value = { request in
+            let session = #"{"device_id":"device-1","organization_id":"org-1","access_token":"t1","expires_in":3600}"#
+            let note = #"{"id":"ev-1","space_id":"ines-private","kind":"text","captured_at":"2026-01-01T00:00:00Z"}"#
+            switch (request.method, request.path) {
+            case (_, "/v1/devices/enroll"), (_, "/v1/devices/tokens"): return (200, session)
+            case (_, "/v1/devices/challenges"): return (200, #"{"nonce":"n","expires_in":60}"#)
+            case (_, "/v1/me"): return (200, spacesBody)
+            case (_, "/v1/notes"):
+                return (200, gone.value ? #"{"items":[],"total":0}"# : #"{"items":[\#(note)],"total":1}"#)
+            case ("GET", "/v1/evidence/ev-1/deletion"): return preview
+            case ("DELETE", "/v1/evidence/ev-1"):
+                if delete.0 < 300 { gone.value = true }
+                return delete
+            default: return (200, #"{"items":[]}"#)
+            }
+        }
+    }
+
+    func testAServerWithoutDeletionOffersNone() async {
+        serving(preview: (404, "{}"))
+        let model = await paired()
+        model.loadDeletion("ev-1")
+        await model.settle()
+        XCTAssertFalse(model.mayDelete("ev-1"))
+    }
+
+    func testDeletingANoteTakesItOffThePhone() async {
+        serving(preview: (200, #"{"can_delete":true,"claims_deleted":2}"#))
+        let model = await paired()
+        XCTAssertEqual(model.notes.map(\.id), ["ev-1"])
+        model.askDelete("ev-1", kind: noteKindText, spaceId: "ines-private", routeId: "ev-1")
+        await model.settle()
+        XCTAssertEqual(model.deletion?.preview?.claimsDeleted, 2)
+        model.confirmDeletion()
+        await model.settle()
+        XCTAssertNil(model.deletion)
+        XCTAssertEqual(model.deleted, ["ev-1"])
+        XCTAssertEqual(model.message, "Note deleted")
+        XCTAssertTrue(model.notes.isEmpty)
+        XCTAssertEqual(server.requests("/v1/evidence/ev-1").map(\.method), ["DELETE"])
+    }
+
+    func testARefusedDeletionKeepsTheNoteAndSaysWhy() async {
+        serving(preview: (200, #"{"can_delete":true}"#), delete: (403, #"{"title":"Forbidden","status":403}"#))
+        let model = await paired()
+        model.askDelete("ev-1", kind: noteKindText, spaceId: "ines-private", routeId: "ev-1")
+        await model.settle()
+        model.confirmDeletion()
+        await model.settle()
+        XCTAssertEqual(model.deletion?.error, "You may read this note but not delete it.")
+        XCTAssertEqual(model.deletion?.busy, false)
+        XCTAssertEqual(model.notes.map(\.id), ["ev-1"])
+    }
+
 }

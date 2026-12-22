@@ -43,9 +43,9 @@ public struct CommandSender: Sendable {
     /// mission, so after a round that wrote one the queue is read once more.
     @discardableResult
     public func drain() async -> Result {
-        var total = await drainOnce()
+        var total = await store.sending.withLock { await drainOnce() }
         if total.followUps > 0 {
-            let next = await drainOnce()
+            let next = await store.sending.withLock { await drainOnce() }
             total = Result(
                 sent: total.sent + next.sent,
                 refused: total.refused + next.refused,
@@ -53,6 +53,28 @@ public struct CommandSender: Sendable {
             )
         }
         return total
+    }
+
+    /**
+     Deletes a written note not known to be on the server. One that was submitted and not
+     answered is sent again first: the id makes that harmless, and only the answer tells
+     whether there is something on the server to delete.
+     */
+    public func delete(id: String) async -> Removal {
+        let first = await removeIfSafe(id)
+        if first != .unsure { return first }
+        await drain()
+        return await removeIfSafe(id)
+    }
+
+    private func removeIfSafe(_ id: String) async -> Removal {
+        await store.sending.withLock {
+            guard let command = await store.all().first(where: { $0.id == id }) else { return Removal.erased }
+            if command.state == .sent, let evidenceId = command.evidenceId { return .sent(evidenceId) }
+            if command.state == .pending && command.attempts > 0 { return .unsure }
+            await store.delete(id: id)
+            return .erased
+        }
     }
 
     private func drainOnce() async -> Result {
@@ -92,6 +114,7 @@ public struct CommandSender: Sendable {
             )
         }
 
+        for command in queued { await store.markSubmitted(id: command.id) }
         let response: ClientCommandBatchResult
         do {
             response = try await client.submitClientCommands(envelopes)

@@ -82,6 +82,36 @@ private actor FakeUploads: UploadApi {
     }
 }
 
+/// Accepts chunks one at a time and lets a test act while one is on the way.
+private actor SlowUploads: UploadApi {
+    let byteSize: Int64
+    private var received: Int64 = 0
+    private(set) var chunks = 0
+    private var during: @Sendable (Int) async -> Void = { _ in }
+
+    init(byteSize: Int64) { self.byteSize = byteSize }
+
+    func onChunk(_ body: @escaping @Sendable (Int) async -> Void) { during = body }
+
+    private func session() -> UploadSession {
+        UploadSession(
+            uploadId: "up-new", spaceId: "space-1", status: received >= byteSize ? "completed" : "open",
+            byteSize: byteSize, receivedBytes: received, maxChunkBytes: Int(Uploader.chunkBytes),
+            expiresAt: "2099-01-01T00:00:00.000Z", evidenceId: received >= byteSize ? "ev-1" : nil
+        )
+    }
+
+    func createUpload(_ body: CreateUploadBody) async throws -> UploadSession { session() }
+    func uploadStatus(uploadId: String) async throws -> UploadSession { session() }
+
+    func uploadChunk(uploadId: String, offset: Int64, chunk: Data) async throws -> UploadSession {
+        chunks += 1
+        await during(chunks)
+        received = offset + Int64(chunk.count)
+        return session()
+    }
+}
+
 final class UploaderTests: XCTestCase {
 
     private var directory: URL!
@@ -292,4 +322,71 @@ final class UploaderTests: XCTestCase {
         XCTAssertTrue(text.contains(#""kind":"audio""#))
         XCTAssertFalse(text.contains("mission_id"))
     }
+
+    func testDeletedBeforeItIsSentItNeverIs() async throws {
+        try await queue()
+        let server = FakeUploads()
+        let removal = await Uploader(store: store, clientFor: { server }).delete(id: "n1")
+        XCTAssertEqual(removal, .erased)
+        _ = await drain(server)
+        let opened = await server.sessionsOpened
+        XCTAssertEqual(opened, 0)
+        XCTAssertFalse(exists())
+    }
+
+    /// Deletes `n1` while its chunk `during` is on the way.
+    private func deletingDuringChunk(_ during: Int, chunks: Int) async throws -> (Removal?, Int) {
+        try await queue(bytes: chunks * Uploader.chunkBytes)
+        let server = SlowUploads(byteSize: Int64(chunks * Uploader.chunkBytes))
+        let uploader = Uploader(store: store, clientFor: { server })
+        let asked = Box<Task<Removal, Never>?>(nil)
+        await server.onChunk { number in
+            guard number == during else { return }
+            asked.value = Task { await uploader.delete(id: "n1") }
+            // Time for the deletion to reach the gate, which this chunk holds.
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+        _ = await uploader.drain()
+        let removal = await asked.value?.value
+        return (removal, await server.chunks)
+    }
+
+    func testDeletingBetweenChunksWaitsForTheChunkAndStopsThere() async throws {
+        let (removal, chunks) = try await deletingDuringChunk(1, chunks: 3)
+        XCTAssertEqual(removal, .erased)
+        XCTAssertEqual(chunks, 1)
+        let left = await store.all()
+        XCTAssertTrue(left.isEmpty)
+    }
+
+    func testDeletingWhileTheLastChunkIsOnItsWayFindsItSent() async throws {
+        let (removal, _) = try await deletingDuringChunk(1, chunks: 1)
+        XCTAssertEqual(removal, .sent("ev-1"))
+    }
+
+    func testAnUnansweredLastChunkIsSettledByAskingTheServer() async throws {
+        func unanswered() async throws {
+            try await queue(uploadId: "up-1", state: .sending, sent: 40_000)
+        }
+        try await unanswered()
+        let completed = FakeUploads(existing: "up-1", received: 40_000)
+        await completed.stored(status: "completed")
+        var removal = await Uploader(store: store, clientFor: { completed }).delete(id: "n1")
+        XCTAssertEqual(removal, .sent("ev-1"))
+
+        await store.discard(id: "n1")
+        try await unanswered()
+        let unreachable = FakeUploads(failWith: failure(503))
+        removal = await Uploader(store: store, clientFor: { unreachable }).delete(id: "n1")
+        XCTAssertEqual(removal, .unsure)
+        removal = await Uploader(store: store, clientFor: { nil }).delete(id: "n1")
+        XCTAssertEqual(removal, .unsure)
+        XCTAssertTrue(exists())
+
+        let short = FakeUploads(existing: "up-1", received: 10_000)
+        removal = await Uploader(store: store, clientFor: { short }).delete(id: "n1")
+        XCTAssertEqual(removal, .erased)
+        XCTAssertFalse(exists())
+    }
+
 }

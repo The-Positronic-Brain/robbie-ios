@@ -39,13 +39,50 @@ public struct Uploader: Sendable {
         self.clientFor = clientFor
     }
 
+    /**
+     Deletes a recording not known to be on the server. Once this answers `.erased` no drain
+     will send it: every chunk is preceded by a look for its row.
+     */
+    public func delete(id: String) async -> Removal {
+        await store.sending.withLock {
+            guard let note = await row(id) else { return Removal.erased }
+            if note.state == .sent, let evidenceId = note.evidenceId { return .sent(evidenceId) }
+            // The last chunk left and its answer was not seen: only the server knows.
+            if let uploadId = note.uploadId, note.state != .refused, note.sentBytes >= note.byteSize {
+                guard let client = clientFor() else { return .unsure }
+                do {
+                    let session = try await client.uploadStatus(uploadId: uploadId)
+                    if session.status == "completed" {
+                        guard let evidenceId = session.evidenceId else { return .unsure }
+                        _ = await finish(note, evidenceId: evidenceId)
+                        return .sent(evidenceId)
+                    }
+                    let expiry = epochMillis(of: session.expiresAt)
+                    let open = session.status == "open" && (expiry == 0 || expiry > epochMillis(Date()))
+                    if open && session.receivedBytes >= note.byteSize { return .unsure }
+                } catch let error as BrainError where error.status == 404 {
+                    // No such session: nothing was made of it.
+                } catch {
+                    return .unsure
+                }
+            }
+            await store.erase(id: id)
+            return .erased
+        }
+    }
+
+    private func row(_ id: String) async -> OutboxNote? { await store.all().first { $0.id == id } }
+
     @discardableResult
     public func drain() async -> Result {
         guard let client = clientFor() else { return Result() }
         var result = Result()
         let account = accountFor()
         for note in await store.pending() where note.accountId == account && !note.spaceId.isEmpty {
+            // Deleted since the queue was read.
+            if await row(note.id) == nil { continue }
             switch await send(client, note) {
+            case .gone: break
             case .sent: result.sent += 1
             case .refused: result.refused += 1
             case .postponed: result.deferred += 1
@@ -59,11 +96,12 @@ public struct Uploader: Sendable {
     }
 
     /// `postponed` is this note's trouble alone; `deferred` would be the next one's too.
-    private enum Outcome { case sent, refused, deferred, postponed }
+    private enum Outcome { case sent, refused, deferred, postponed, gone }
 
     private func send(_ client: any UploadApi, _ note: OutboxNote) async -> Outcome {
         let file = store.fileURL(for: note)
         guard FileManager.default.fileExists(atPath: file.path) else {
+            if await row(note.id) == nil { return .gone }
             await store.markFailure(id: note.id, state: .refused, error: "The recording is no longer on this device.")
             return .refused
         }
@@ -78,6 +116,7 @@ public struct Uploader: Sendable {
                         session = try await afterConflict(client, session)
                     }
                 }
+                if await row(note.id) == nil { return .gone }
                 if !Self.hasEnded(session) { break }
                 if sessions == Self.sessionsPerPass {
                     await store.markFailure(id: note.id, state: .pending, error: "The server ended the upload. It will be tried again.")
@@ -93,6 +132,7 @@ public struct Uploader: Sendable {
             }
             return await finish(note, evidenceId: evidenceId) ? .sent : .deferred
         } catch let error as BrainError {
+            if await row(note.id) == nil { return .gone }
             if error.isRetryable {
                 await store.markFailure(id: note.id, state: .pending, error: error.localizedDescription)
                 return .deferred
@@ -101,6 +141,7 @@ public struct Uploader: Sendable {
             await store.markFailure(id: note.id, state: .refused, error: error.localizedDescription)
             return .refused
         } catch {
+            if await row(note.id) == nil { return .gone }
             await store.markFailure(id: note.id, state: .pending, error: error.localizedDescription)
             return .deferred
         }
@@ -124,7 +165,17 @@ public struct Uploader: Sendable {
         while offset < note.byteSize && !Self.hasEnded(latest) {
             try handle.seek(toOffset: UInt64(offset))
             guard let chunk = try handle.read(upToCount: chunkSize), !chunk.isEmpty else { break }
-            latest = try await client.uploadChunk(uploadId: session.uploadId, offset: offset, chunk: chunk)
+            let from = offset
+            let next = try await store.sending.withLock { () async throws -> UploadSession? in
+                guard await row(note.id) != nil else { return nil }
+                // Said before it leaves: an unanswered last chunk may have made the note.
+                if from + Int64(chunk.count) >= note.byteSize {
+                    await store.markProgress(id: note.id, sent: note.byteSize)
+                }
+                return try await client.uploadChunk(uploadId: session.uploadId, offset: from, chunk: chunk)
+            }
+            guard let next else { break }
+            latest = next
             offset += Int64(chunk.count)
             await store.markProgress(id: note.id, sent: offset)
         }

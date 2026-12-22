@@ -30,6 +30,7 @@ struct InboxScreen: View {
         .refreshable { model.loadInbox() }
         .navigationTitle("Inbox")
         .navigationBarTitleDisplayMode(.large)
+        .robbieSnackbar()
         .toolbar {
             if model.unreadCount > 0 {
                 ToolbarItem(placement: .primaryAction) {

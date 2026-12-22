@@ -19,6 +19,16 @@ enum DemoLaunch {
         return DemoCore(paired: screen != "pair")
     }
 
+    /// Once the note is up, so that the dialog is over it.
+    @MainActor
+    private static func askToDelete(_ model: RobbieModel) async {
+        for _ in 0..<30 where model.open == nil {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        let id = DemoIds.voiceNote
+        model.askDelete(id, kind: noteKindAudio, spaceId: DemoIds.meridian, routeId: id)
+    }
+
     @MainActor
     static func open(_ services: AppServices) {
         guard let screen else { return }
@@ -27,6 +37,7 @@ enum DemoLaunch {
             "write": .write, "inbox": .inbox, "settings": .settings, "review": .review, "known": .known,
             "search": .search, "graph": .graph, "missions": .missions, "new-mission": .newMission,
             "mission": .mission(DemoIds.mission), "questions": .questions, "suggestions": .suggestions,
+            "delete-note": .note(DemoIds.voiceNote),
         ]
         guard let route = routes[screen] else { return }
         // After the first refresh, so that the screen has something to open.
@@ -35,6 +46,7 @@ enum DemoLaunch {
                 try? await Task.sleep(nanoseconds: 100_000_000)
             }
             services.router.path = [route]
+            if screen == "delete-note" { await askToDelete(services.model) }
         }
     }
 }

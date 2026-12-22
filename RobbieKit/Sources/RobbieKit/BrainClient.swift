@@ -116,7 +116,7 @@ struct Wire: Sendable {
  `DeviceAuth`): this class asks for a token, and asks once more with `force` after a 401.
  Writes other than uploads go through the queue in `CommandSender`.
  */
-public final class BrainClient: UploadApi, CommandApi, NotesApi, MissionSuggestionsApi, Sendable {
+public final class BrainClient: UploadApi, CommandApi, NotesApi, MissionSuggestionsApi, DeletionApi, Sendable {
 
     private let wire: Wire
     private let organizationId: String
@@ -212,6 +212,14 @@ public final class BrainClient: UploadApi, CommandApi, NotesApi, MissionSuggesti
 
     public func note(_ noteId: String) async throws -> NoteDetail {
         try await get(["v1", "notes", noteId])
+    }
+
+    public func deletionPreview(_ evidenceId: String) async throws -> DeletionPreview {
+        try await get(["v1", "evidence", evidenceId, "deletion"])
+    }
+
+    public func deleteEvidence(_ evidenceId: String) async throws {
+        _ = try await send("DELETE", wire.url(["v1", "evidence", evidenceId]))
     }
 
     /// A note's missions, linked and suggested. A 404 also means a server that predates it.

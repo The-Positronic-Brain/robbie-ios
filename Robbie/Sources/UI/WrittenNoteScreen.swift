@@ -8,6 +8,8 @@ struct WrittenNoteScreen: View {
     @Environment(Router.self) var router
     @Environment(\.scenePhase) var phase
     var note: NoteDetail
+    /// Nil where the note cannot be deleted.
+    var onDelete: (() -> Void)?
 
     private var processing: Bool { note.segments.isEmpty }
     private var segments: [NoteSegment] { note.segments.sorted { $0.ordinal < $1.ordinal } }
@@ -24,6 +26,7 @@ struct WrittenNoteScreen: View {
                     Button("Review \(waiting) waiting") { router.open(.review) }
                         .frame(minHeight: 44)
                 }
+                if let onDelete { DeleteNoteButton(action: onDelete) }
             }
             .textSelection(.enabled)
             .padding(.horizontal, 20)

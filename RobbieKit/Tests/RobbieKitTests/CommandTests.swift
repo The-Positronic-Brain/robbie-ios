@@ -299,6 +299,42 @@ final class CommandSenderTests: XCTestCase {
         XCTAssertEqual(rows.map(\.evidenceId), ["ev-9", nil])
         XCTAssertEqual(rows.map(\.decisionVersion), [nil, 4])
     }
+
+    func testAWrittenNoteDeletedBeforeItIsSentNeverIs() async throws {
+        let queued = command("capture.create", at: 1)
+        let store = try await store(queued)
+        let server = FakeCommandServer()
+        let sender = CommandSender(store: store) { server }
+        let removal = await sender.delete(id: queued.id)
+        XCTAssertEqual(removal, .erased)
+        await sender.drain()
+        XCTAssertTrue(server.sent.isEmpty)
+    }
+
+    func testALostAnswerIsSettledBySendingAgain() async throws {
+        let queued = command("capture.create", at: 1)
+        let store = try await store(queued)
+        let server = FakeCommandServer()
+        server.submitFails = failure(0, "dropped")
+        let sender = CommandSender(store: store) { server }
+        await sender.drain()
+
+        var removal = await sender.delete(id: queued.id)
+        XCTAssertEqual(removal, .unsure)
+        let row = await state(store, queued)
+        XCTAssertNotNil(row)
+
+        server.submitFails = nil
+        server.answer = {
+            BatchedCommandResult(
+                clientCommandId: $0.clientCommandId, status: "accepted",
+                result: .object(["evidenceId": .string("ev-1")])
+            )
+        }
+        removal = await sender.delete(id: queued.id)
+        XCTAssertEqual(removal, .sent("ev-1"))
+    }
+
 }
 
 final class CommandStoreTests: XCTestCase {

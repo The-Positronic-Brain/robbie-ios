@@ -14,7 +14,7 @@ xcrun simctl install "$id" "$app" || exit 1
 bundle=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")
 for look in light dark; do
   xcrun simctl ui "$id" appearance $look
-  for screen in pair home all-notes note written write inbox settings review known search graph missions new-mission mission questions suggestions; do
+  for screen in pair home all-notes note written write inbox settings review known search graph missions new-mission mission questions suggestions delete-note; do
     xcrun simctl terminate "$id" "$bundle" 2>/dev/null
     if ! xcrun simctl launch "$id" "$bundle" -robbie-demo -robbie-screen $screen >/dev/null; then
       echo "::error::$screen did not launch"; continue

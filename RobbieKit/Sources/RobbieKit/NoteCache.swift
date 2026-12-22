@@ -106,10 +106,12 @@ public actor NoteCache {
 
     // MARK: All notes
 
+    /// Returns the saved notes that should have been in the page and were not.
+    @discardableResult
     public func putNoteItems(
         account: String, spaceId: String, _ items: [NoteListItem], complete: Bool = true, authoritative: Bool = true
-    ) {
-        guard storable(spaceId) else { return }
+    ) -> [String] {
+        guard storable(spaceId) else { return [] }
         let saved = contents.items[account]?.filter { $0.value.item.spaceId == spaceId } ?? [:]
         let fresh = items.filter { $0.spaceId == spaceId }.map { note in
             Item(
@@ -133,6 +135,15 @@ public actor NoteCache {
         contents.items[account] = mine
         pruneTranscripts()
         save()
+        guard authoritative else { return [] }
+        return saved.values
+            .filter { row in
+                if listed.contains(row.item.id) { return false }
+                if complete { return true }
+                guard let oldest else { return false }
+                return row.capturedAtEpochMs > oldest
+            }
+            .map(\.item.id)
     }
 
     /// Marks a note as opened, so that it stays readable offline past the newest page.
@@ -153,23 +164,35 @@ public actor NoteCache {
         save()
     }
 
+    public func forgetNotifications() {
+        contents.notifications = [:]
+        save()
+    }
+
     public func forgetMission(_ id: String) {
         contents.missions.removeValue(forKey: id)
         save()
     }
 
     /// Asks about opened notes the listing no longer shows; a 404 forgets one.
-    public func forgetDeleted(account: String, listed: Set<String>, check: @Sendable (String) async throws -> Void) async {
+    /// Returns those forgotten.
+    @discardableResult
+    public func forgetDeleted(
+        account: String, listed: Set<String>, check: @Sendable (String) async throws -> Void
+    ) async -> [String] {
+        var gone: [String] = []
         let outside = savedRows(account).filter { $0.openedAtEpochMs != nil && !listed.contains($0.item.id) }
         for row in outside {
             do {
                 try await check(row.item.id)
             } catch let error as BrainError where error.status == 404 {
                 forgetNote(account: account, id: row.item.id)
+                gone.append(row.item.id)
             } catch {
-                return
+                return gone
             }
         }
+        return gone
     }
 
     private func savedRows(_ account: String) -> [Item] {

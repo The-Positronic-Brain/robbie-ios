@@ -50,6 +50,10 @@ struct RobbieNavHost: View {
             NotesScreen()
                 .navigationDestination(for: Route.self) { route in RouteView(route: route) }
         }
+        .sheet(isPresented: confirmingDeletion) { DeleteNoteSheet() }
+        .onChange(of: model.deleted) { _, ids in
+            if !ids.isEmpty { close(deleted: ids) }
+        }
         .onChange(of: services.pendingNotification, initial: true) { _, id in
             guard let id else { return }
             model.markRead([id])
@@ -60,6 +64,21 @@ struct RobbieNavHost: View {
             router.open(.note(id))
             services.pendingNote = nil
         }
+    }
+
+    private var confirmingDeletion: Binding<Bool> {
+        Binding(get: { model.deletion != nil }, set: { if !$0 { model.cancelDeletion() } })
+    }
+
+    /// Back to where the person was before the note; nothing of it goes on playing.
+    private func close(deleted ids: Set<String>) {
+        if let playing = services.player.evidenceId, ids.contains(playing) { services.player.release() }
+        router.path.removeAll { route in
+            if case .note(let id) = route { return ids.contains(id) }
+            return false
+        }
+        AccessibilityNotification.Announcement("Note deleted").post()
+        model.deletionShown()
     }
 }
 

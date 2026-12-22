@@ -22,11 +22,13 @@ private struct PhoneRow<Content: View>: View {
 
 private struct RowButton: View {
     var title: String
+    var danger = false
     var action: () -> Void
 
     var body: some View {
         Button(title, action: action)
             .font(RobbieFont.labelLarge)
+            .tint(danger ? GraphColors.danger : nil)
             .buttonStyle(.borderless)
             .frame(minHeight: 44)
     }
@@ -133,8 +135,15 @@ struct QueuedRow: View {
             if held {
                 ChooseSpaceButton { model.chooseForRecording(note.id, spaceId: $0) }
             }
-            if refused || held {
-                RowButton(title: "Discard this recording") { model.discard(note) }
+            if refused {
+                FlowLayout(spacing: 16) {
+                    RowButton(title: "Send again") { model.sendAgain(note.id) }
+                    RowButton(title: "Discard this recording") { model.discard(note) }
+                }
+            } else if note.state != .sent {
+                RowButton(title: "Delete this recording", danger: true) {
+                    model.askDeleteUnsent(note.id, kind: noteKindAudio, spaceId: note.spaceId)
+                }
             }
         }
     }
@@ -187,6 +196,11 @@ struct PendingCommandRow: View {
     @ViewBuilder private var actions: some View {
         if held {
             ChooseSpaceButton { model.chooseForCommand(command.id, spaceId: $0) }
+        }
+        if command.commandType == "capture.create" && command.state == .pending {
+            RowButton(title: "Delete note", danger: true) {
+                model.askDeleteUnsent(command.id, kind: noteKindText, spaceId: command.spaceId)
+            }
         }
         if refused {
             // Offered, never done for the person: they read it again and decide.

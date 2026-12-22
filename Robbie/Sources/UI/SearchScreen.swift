@@ -18,6 +18,7 @@ struct SearchScreen: View {
         .background(Theme.background)
         .navigationTitle("Search")
         .navigationBarTitleDisplayMode(.large)
+        .robbieSnackbar()
         .onAppear {
             text = model.searchQuery
             if !model.searched { typing = true }

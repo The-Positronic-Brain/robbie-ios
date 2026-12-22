@@ -32,6 +32,7 @@ final class DemoBrain: @unchecked Sendable {
     private var writtenTexts: [String: String] = [:]
     private var read: Set<String> = []
     private var revoked: Set<String> = []
+    private var deleted: Set<String> = []
     private var preferences = AttentionPreferences(quietFrom: "23:00", quietTo: "07:00", timeZone: TimeZone.current.identifier)
 
     private func locked<T>(_ body: () -> T) -> T {
@@ -68,7 +69,15 @@ final class DemoBrain: @unchecked Sendable {
         case "notes":
             if path.count == 2 { return noteDetail(path[1]).flatMap { json($0) } }
             return json(noteList(query, seen))
-        case "evidence": return evidence(path)
+        case "evidence":
+            if path.count == 3 && path[2] == "deletion" {
+                return json(DeletionPreview(canDelete: true, claimsDeleted: 2, claimsFlagged: 1, missions: 1))
+            }
+            if method == "DELETE" && path.count == 2 {
+                deleted.insert(path[1])
+                return Data("{}".utf8)
+            }
+            return evidence(path)
         case "mission-suggestions": return json(MissionSuggestionList(items: waiting.filter { seen($0.spaceId) }))
         case "missions":
             if path.count == 3 { return json(MissionTimeline(items: timeline)) }
@@ -144,7 +153,7 @@ final class DemoBrain: @unchecked Sendable {
     private func noteList(_ query: [String: String], _ seen: (String) -> Bool) -> NoteList {
         let text = (query["q"] ?? "").lowercased()
         let found = notes.filter { note in
-            seen(note.spaceId)
+            !deleted.contains(note.id) && seen(note.spaceId)
                 && (query["kind"] == nil || note.kind == query["kind"])
                 && (text.isEmpty || "\(note.title ?? "") \(note.preview ?? "")".lowercased().contains(text))
         }
@@ -152,7 +161,7 @@ final class DemoBrain: @unchecked Sendable {
     }
 
     private func noteDetail(_ id: String) -> NoteDetail? {
-        guard let note = notes.first(where: { $0.id == id }) else { return nil }
+        guard !deleted.contains(id), let note = notes.first(where: { $0.id == id }) else { return nil }
         let segments: [NoteSegment]
         if let text = writtenTexts[id] {
             segments = [NoteSegment(id: "\(id)-1", ordinal: 1, content: text)]
@@ -191,7 +200,8 @@ final class DemoBrain: @unchecked Sendable {
             }
             return json(AudioEvidenceList(items: items))
         }
-        guard path.count == 3, let note = notes.first(where: { $0.id == path[1] }) else { return nil }
+        guard path.count == 3, !deleted.contains(path[1]), let note = notes.first(where: { $0.id == path[1] })
+        else { return nil }
         switch path[2] {
         case "content": return demoWave(seconds: Int((note.durationMs ?? 5_000) / 1000))
         case "missions": return json(noteMissions(note.id))

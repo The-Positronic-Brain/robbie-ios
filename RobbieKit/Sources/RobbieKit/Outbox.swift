@@ -271,6 +271,8 @@ struct Watchers<Value: Sendable> {
 public actor OutboxStore {
 
     public nonisolated let directory: URL
+    /// Held around each chunk on its way, so that a deletion never runs beside one.
+    public nonisolated let sending = AsyncLock()
     private let manifest: URL
     /// Empty, and never saved, while the manifest cannot be read.
     private var notes: [OutboxNote]
@@ -418,6 +420,29 @@ public actor OutboxStore {
     public func discard(id: String) {
         discardRecording(id: id)
         delete(id: id)
+    }
+
+    /// The recording, what was written beside it, and its row.
+    public func erase(id: String) {
+        open()
+        guard let note = notes.first(where: { $0.id == id }) else { return }
+        let file = fileURL(for: note)
+        try? FileManager.default.removeItem(at: file)
+        try? FileManager.default.removeItem(at: file.deletingPathExtension().appendingPathExtension("rec"))
+        delete(id: id)
+    }
+
+    /// "Send again": from the beginning, in a session of its own. Only for a refused one.
+    public func retry(id: String) {
+        open()
+        guard notes.contains(where: { $0.id == id && $0.state == .refused }) else { return }
+        update(id) {
+            $0.state = .pending
+            $0.uploadId = nil
+            $0.sentBytes = 0
+            $0.attempts = 0
+            $0.lastError = nil
+        }
     }
 
     /// Removes the audio once the server holds it. §17.1 allows a cache, not a second archive.

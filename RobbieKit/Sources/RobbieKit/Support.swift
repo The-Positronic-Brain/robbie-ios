@@ -228,4 +228,16 @@ public actor AsyncLock {
     public func unlock() {
         if waiters.isEmpty { held = false } else { waiters.removeFirst().resume() }
     }
+
+    public nonisolated func withLock<T>(_ body: () async throws -> T) async rethrows -> T {
+        await lock()
+        do {
+            let result = try await body()
+            await unlock()
+            return result
+        } catch {
+            await unlock()
+            throw error
+        }
+    }
 }
