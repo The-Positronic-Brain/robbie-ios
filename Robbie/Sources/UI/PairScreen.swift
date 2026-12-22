@@ -12,7 +12,7 @@ private func cleartextAllowed(_ host: String) -> Bool {
     #endif
 }
 
-private enum CameraProblem { case refused, missing }
+enum CameraProblem { case refused, missing }
 
 /**
  Pairing this phone with a Brain Server (§7.5): scan the QR code the web app shows, or type an

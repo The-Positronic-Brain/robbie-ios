@@ -69,7 +69,7 @@ private struct CameraView: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: CameraController, context: Context) {}
 }
 
-private final class CameraController: UIViewController, AVCaptureMetadataOutputObjectsDelegate {
+final class CameraController: UIViewController, AVCaptureMetadataOutputObjectsDelegate {
     private let onText: (String) -> Bool
     private let onFailure: () -> Void
     private let session = AVCaptureSession()
