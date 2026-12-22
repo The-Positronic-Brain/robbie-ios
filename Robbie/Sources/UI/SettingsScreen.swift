@@ -329,7 +329,7 @@ private struct DeviceList: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             // Revoking this phone is what Unpair is for.
-            if !device.current && device.revokedAt == null {
+            if !device.current && device.revokedAt == nil {
                 Button("Revoke") { revoking = device }.frame(minHeight: 44)
             }
         }
