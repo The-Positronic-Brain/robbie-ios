@@ -58,8 +58,13 @@ jobs:
       contents: write # ios-port only: the pictures go to the branch ci-screens
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - run: brew install xcodegen
-      - run: xcodegen generate
+      # The release binary: Homebrew builds it from source on an Intel Mac, which takes ten minutes.
+      - run: |
+          cd "$RUNNER_TEMP"
+          curl -sSfLO https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  xcodegen.zip" | shasum -a 256 -c
+          unzip -q xcodegen.zip
+      - run: '"$RUNNER_TEMP/xcodegen/bin/xcodegen" generate'
       - run: |
           python3 scripts/annotate.py xcodebuild build \
             -project Robbie.xcodeproj -scheme Robbie \
