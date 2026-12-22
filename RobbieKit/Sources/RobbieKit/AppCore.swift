@@ -40,6 +40,12 @@ final class Counter: @unchecked Sendable {
         defer { lock.unlock() }
         count += 1
     }
+
+    func set(_ value: Int64) {
+        lock.lock()
+        defer { lock.unlock() }
+        count = value
+    }
 }
 
 private final class Relay<Value: Sendable>: @unchecked Sendable {
@@ -188,7 +194,7 @@ public final class AppCore: Sendable {
 
     /// What an earlier pairing left, removed before a new one is stored.
     public func forgetPreviousPairing() async {
-        accounts.signOut()
+        invalidatePairing()
         await clearPairingCache()
         hooks.cancelAllNotifications()
         hooks.deletePlaybackFiles()
@@ -206,14 +212,17 @@ public final class AppCore: Sendable {
         for command in sent { await commands.delete(id: command.id) }
     }
 
-    /// A client bound to this pairing, or nil when not paired. A request still running after the
-    /// phone changes hands fails as a network error, so it is retried and never refused.
+    /// A client bound to this pairing and its server, or nil when not paired. A request still
+    /// running after the phone changes hands fails as a network error, so it is retried and never
+    /// refused.
     public func client() -> BrainClient? {
         let started = pairing
         guard let session = sessions.load() else { return nil }
-        let auth = deviceAuth, generation = generation
+        let auth = deviceAuth, generation = generation, sessions = sessions
         let check: @Sendable () throws -> Void = {
-            if started != generation.value {
+            // The session too: a new one is stored before anyone can say the old one ended,
+            // and its token must never reach the old server.
+            if started != generation.value || sessions.load() != session {
                 throw BrainError(ProblemDetails(title: "Not paired", status: 0, detail: "This phone was paired again."))
             }
         }

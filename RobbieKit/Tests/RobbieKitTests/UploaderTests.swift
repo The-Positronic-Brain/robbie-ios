@@ -10,6 +10,23 @@ private actor FakeUploads: UploadApi {
     private(set) var attempts = 0
     private(set) var firstOffset: Int64?
     private(set) var declarations: [CreateUploadBody] = []
+    /// How the server sees a session opened earlier; a chunk to one that is not open gets a 409.
+    private var existingStatus = "open"
+    private var existingExpiry = "2099-01-01T00:00:00.000Z"
+    /// The first chunks that find their session ended under them, and what it then reports.
+    private var chunksToRefuse = 0
+    private var endedAs = "aborted"
+    private var ended: [String: String] = [:]
+
+    func stored(status: String = "open", expiresAt: String = "2099-01-01T00:00:00.000Z") {
+        existingStatus = status
+        existingExpiry = expiresAt
+    }
+
+    func endSessions(_ count: Int, as status: String = "aborted") {
+        chunksToRefuse = count
+        endedAs = status
+    }
 
     init(declared: Int64 = 40_000, existing: String? = nil, received: Int64 = 0, failWith: BrainError? = nil) {
         self.declared = declared
@@ -21,7 +38,7 @@ private actor FakeUploads: UploadApi {
     private func session(_ id: String, status: String = "open") -> UploadSession {
         UploadSession(
             uploadId: id, spaceId: "space-1", status: status, byteSize: declared, receivedBytes: received,
-            maxChunkBytes: 1024 * 1024, expiresAt: "2026-12-31T00:00:00.000Z",
+            maxChunkBytes: 1024 * 1024, expiresAt: "2099-01-01T00:00:00.000Z",
             evidenceId: received >= declared ? "ev-1" : nil
         )
     }
@@ -38,12 +55,27 @@ private actor FakeUploads: UploadApi {
     func uploadStatus(uploadId: String) throws -> UploadSession {
         attempts += 1
         if let failWith { throw failWith }
+        if let status = ended[uploadId] {
+            var answer = session(uploadId, status: status)
+            if status == "completed" { answer.evidenceId = "ev-1" }
+            return answer
+        }
         if uploadId != existing { throw failure(404, "Not Found") }
-        return session(uploadId)
+        var answer = session(uploadId, status: existingStatus)
+        answer.expiresAt = existingExpiry
+        return answer
     }
 
     func uploadChunk(uploadId: String, offset: Int64, chunk: Data) throws -> UploadSession {
         if let failWith { throw failWith }
+        if chunksToRefuse > 0 {
+            chunksToRefuse -= 1
+            ended[uploadId] = endedAs
+            throw failure(409, "Conflict", "Upload session is \(endedAs).")
+        }
+        if uploadId == existing && existingStatus != "open" {
+            throw failure(409, "Conflict", "Upload session is \(existingStatus).")
+        }
         if firstOffset == nil { firstOffset = offset }
         received = offset + Int64(chunk.count)
         return session(uploadId, status: received >= declared ? "completed" : "open")
@@ -121,6 +153,75 @@ final class UploaderTests: XCTestCase {
         XCTAssertEqual(result.sent, 1)
         let opened = await server.sessionsOpened
         XCTAssertEqual(opened, 1)
+    }
+
+    func testAStoredSessionThatWasAbortedOrHasExpiredIsNotResumed() async throws {
+        for (id, status, expiry) in [
+            ("a", "aborted", "2099-01-01T00:00:00.000Z"), ("b", "expired", "2099-01-01T00:00:00.000Z"),
+            ("c", "open", "2020-01-01T00:00:00.000Z"),
+        ] {
+            try await queue(id, uploadId: "up-1", state: .sending)
+            let server = FakeUploads(existing: "up-1")
+            await server.stored(status: status, expiresAt: expiry)
+            let result = await drain(server)
+            XCTAssertEqual(result, .init(sent: 1), "\(status) \(expiry)")
+            let opened = await server.sessionsOpened
+            XCTAssertEqual(opened, 1, "\(status) \(expiry)")
+        }
+    }
+
+    func testASessionEndedWhileSendingIsReplaced() async throws {
+        for status in ["aborted", "expired"] {
+            try await queue(status)
+            let server = FakeUploads()
+            await server.endSessions(1, as: status)
+            let result = await drain(server)
+            XCTAssertEqual(result, .init(sent: 1), status)
+            let opened = await server.sessionsOpened
+            XCTAssertEqual(opened, 2, status)
+        }
+    }
+
+    func testAConflictOnASessionThatCompletedOpensNoOther() async throws {
+        try await queue()
+        let server = FakeUploads()
+        await server.endSessions(1, as: "completed")
+        let result = await drain(server)
+        XCTAssertEqual(result, .init(sent: 1))
+        let opened = await server.sessionsOpened
+        XCTAssertEqual(opened, 1)
+    }
+
+    func testReplacingSessionsIsBoundedAndNeverRefusesTheRecording() async throws {
+        try await queue("n1", at: 1)
+        try await queue("n2", at: 2)
+        let server = FakeUploads()
+        await server.endSessions(3)
+        let result = await drain(server)
+        XCTAssertEqual(result, .init(sent: 1, deferred: 1))
+        let opened = await server.sessionsOpened
+        XCTAssertEqual(opened, 4)
+        let note = await row("n1")
+        XCTAssertEqual(note?.state, .pending)
+        XCTAssertTrue(exists("n1"))
+    }
+
+    func testTheAudioStaysUntilTheSentStateIsOnDisk() async throws {
+        try await queue()
+        let manifest = directory.appendingPathComponent("outbox.json")
+        try FileManager.default.removeItem(at: manifest)
+        try FileManager.default.createDirectory(
+            at: manifest.appendingPathComponent("in-the-way"), withIntermediateDirectories: true
+        )
+        let result = await drain(FakeUploads())
+        XCTAssertTrue(exists())
+        XCTAssertEqual(result, .init(deferred: 1))
+
+        // Once the disk takes it again the next round finishes the job.
+        try FileManager.default.removeItem(at: manifest)
+        let next = await drain(FakeUploads())
+        XCTAssertEqual(next, .init(sent: 1))
+        XCTAssertFalse(exists())
     }
 
     func testARefusalTheServerWillRepeatIsTerminalAndKeepsTheRecording() async throws {

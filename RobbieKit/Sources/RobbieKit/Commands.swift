@@ -141,17 +141,43 @@ public func inQueueOrder(_ a: PendingCommand, _ b: PendingCommand) -> Bool {
 public actor CommandStore {
 
     private let manifest: URL
+    /// Empty, and never saved, while the manifest cannot be read.
     private var commands: [PendingCommand]
+    private var readable: Bool
     private var watchers = Watchers<[PendingCommand]>()
 
     public init(directory: URL) {
         StoreFile.prepare(directory)
         self.manifest = directory.appendingPathComponent("commands.json")
-        self.commands = StoreFile.readRows(PendingCommand.self, from: manifest)
+        let found = Self.load(manifest)
+        self.commands = found ?? []
+        self.readable = found != nil
+    }
+
+    private static func load(_ manifest: URL) -> [PendingCommand]? {
+        guard let found = StoreFile.readRows(PendingCommand.self, from: manifest) else { return nil }
+        if found.damaged, let data = try? JSONEncoder().encode(found.rows) {
+            try? StoreFile.write(data, to: manifest)
+        }
+        return found.rows
+    }
+
+    /// Reads the manifest if it could not be read before.
+    @discardableResult
+    private func open() -> Bool {
+        if readable { return true }
+        guard let found = Self.load(manifest) else { return false }
+        commands = found
+        readable = true
+        watchers.send(all())
+        return true
     }
 
     /// Every row, in queue order.
-    public func all() -> [PendingCommand] { commands.sorted(by: inQueueOrder) }
+    public func all() -> [PendingCommand] {
+        open()
+        return commands.sorted(by: inQueueOrder)
+    }
 
     /// Not yet sent, in the order the person did them.
     public func pending(limit: Int = .max) -> [PendingCommand] {
@@ -165,11 +191,13 @@ public actor CommandStore {
     private func unwatch(_ token: UUID) { watchers.remove(token) }
 
     public func refusedReason(id: String) -> String? {
-        commands.first { $0.id == id }?.refusedReason
+        open()
+        return commands.first { $0.id == id }?.refusedReason
     }
 
     /// Puts `command` at the end of the queue; returns only once it is on disk.
     public func insert(_ command: PendingCommand) throws {
+        guard open() else { throw StoreUnavailable() }
         var row = command
         row.queueOrder = (commands.map(\.queueOrder).max() ?? 0) + 1
         commands.append(row)
@@ -183,6 +211,7 @@ public actor CommandStore {
 
     /// For ids derived from another command's, so writing one twice is harmless.
     public func insertIfAbsent(_ command: PendingCommand) throws {
+        open()
         if commands.contains(where: { $0.id == command.id }) { return }
         try insert(command)
     }
@@ -208,17 +237,20 @@ public actor CommandStore {
     public func setSpace(id: String, spaceId: String) { update(id) { $0.spaceId = spaceId } }
 
     public func delete(id: String) {
+        open()
         commands.removeAll { $0.id == id }
         try? save()
     }
 
     private func update(_ id: String, _ change: (inout PendingCommand) -> Void) {
+        open()
         guard let index = commands.firstIndex(where: { $0.id == id }) else { return }
         change(&commands[index])
         try? save()
     }
 
     private func save() throws {
+        guard readable else { throw StoreUnavailable() }
         defer { watchers.send(all()) }
         try StoreFile.write(JSONEncoder().encode(commands), to: manifest)
     }

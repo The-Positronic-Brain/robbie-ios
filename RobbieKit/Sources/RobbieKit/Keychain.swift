@@ -12,7 +12,7 @@ public struct KeychainError: Error, LocalizedError {
  Generic password items, readable after the first unlock so that a background upload works while
  the phone is locked, and never leaving this device.
  */
-struct Keychain {
+struct Keychain: SecretItems {
     let service: String
 
     private func query(_ account: String) -> [String: Any] {
@@ -35,13 +35,22 @@ struct Keychain {
         return item as? Data
     }
 
-    func write(_ account: String, _ data: Data) throws {
-        SecItemDelete(query(account) as CFDictionary)
+    func add(_ account: String, _ data: Data) throws -> Bool {
         var item = query(account)
         item[kSecValueData as String] = data
         item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         let status = SecItemAdd(item as CFDictionary, nil)
+        if status == errSecDuplicateItem { return false }
         guard status == errSecSuccess else { throw KeychainError(status: status) }
+        return true
+    }
+
+    func update(_ account: String, _ data: Data) throws -> Bool {
+        let change = [kSecValueData as String: data]
+        let status = SecItemUpdate(query(account) as CFDictionary, change as CFDictionary)
+        if status == errSecItemNotFound { return false }
+        guard status == errSecSuccess else { throw KeychainError(status: status) }
+        return true
     }
 
     func delete(_ account: String) {
@@ -64,6 +73,8 @@ public struct DeviceKey: SigningKey {
     private let keychain: Keychain
     private static let enclave = "enclave"
     private static let software = "software"
+    /// Across every instance: two creating at once would leave one signing with a lost key.
+    private static let changing = NSLock()
 
     public init(service: String = "org.positronicbrain.robbie.device-key") {
         self.keychain = Keychain(service: service)
@@ -91,25 +102,27 @@ public struct DeviceKey: SigningKey {
         return nil
     }
 
-    private func generate() throws -> Held {
+    private func generate() throws {
         if SecureEnclave.isAvailable {
             var failure: Unmanaged<CFError>?
             guard let access = SecAccessControlCreateWithFlags(
                 nil, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly, .privateKeyUsage, &failure
             ) else { throw NoDeviceKey() }
-            let key = try SecureEnclave.P256.Signing.PrivateKey(accessControl: access)
             // Only an opaque handle that this enclave alone can use.
-            try keychain.write(Self.enclave, key.dataRepresentation)
-            return .enclave(key)
+            _ = try keychain.keep(Self.enclave) {
+                try SecureEnclave.P256.Signing.PrivateKey(accessControl: access).dataRepresentation
+            }
+        } else {
+            _ = try keychain.keep(Self.software) { P256.Signing.PrivateKey().rawRepresentation }
         }
-        let key = P256.Signing.PrivateKey()
-        try keychain.write(Self.software, key.rawRepresentation)
-        return .software(key)
     }
 
     public func ensure() throws -> String {
-        let held = try stored() ?? generate()
-        return held.publicKey.derRepresentation.base64EncodedString()
+        Self.changing.lock()
+        defer { Self.changing.unlock() }
+        if try stored() == nil { try generate() }
+        // Read back, so that what is enrolled is what will sign.
+        return try publicKeyBase64()
     }
 
     public func publicKeyBase64() throws -> String {
@@ -128,6 +141,8 @@ public struct DeviceKey: SigningKey {
     }
 
     public func discard() {
+        Self.changing.lock()
+        defer { Self.changing.unlock() }
         keychain.delete(Self.enclave)
         keychain.delete(Self.software)
     }

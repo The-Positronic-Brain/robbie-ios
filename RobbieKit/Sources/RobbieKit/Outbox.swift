@@ -173,19 +173,55 @@ enum StoreFile {
         #endif
     }
 
-    /// Rows are read one by one, so one that cannot be read does not take the queue with it. A
-    /// manifest with anything unreadable is copied aside before the next save replaces it.
-    static func readRows<Row: Decodable>(_ type: Row.Type, from url: URL) -> [Row] {
-        guard let data = try? Data(contentsOf: url) else { return [] }
+    /**
+     The rows of a manifest, one by one, so that one that cannot be read does not take the queue
+     with it. Nil when the file cannot be read now (as before the first unlock) or cannot be set
+     aside: nothing may be written over it then. A damaged manifest is copied aside, under a name
+     nothing else holds, before the caller writes what was recovered over it.
+     */
+    static func readRows<Row: Decodable>(_ type: Row.Type, from url: URL) -> (rows: [Row], damaged: Bool)? {
+        let files = FileManager.default
+        guard files.fileExists(atPath: url.path) else { return ([], false) }
+        guard let data = try? Data(contentsOf: url) else { return nil }
         let decoder = JSONDecoder()
-        let rows = (try? decoder.decode([Lossy<Row>].self, from: data)) ?? []
-        let read = rows.compactMap(\.value)
-        if rows.isEmpty || read.count != rows.count {
-            if String(decoding: data, as: UTF8.self).trimmed != "[]" {
-                try? data.write(to: url.appendingPathExtension("unreadable"), options: .atomic)
+        let whole = try? decoder.decode([Lossy<Row>].self, from: data)
+        if let whole, whole.allSatisfy({ $0.value != nil }) { return (whole.compactMap(\.value), false) }
+
+        var aside = url.appendingPathExtension("unreadable")
+        var number = 1
+        while files.fileExists(atPath: aside.path) {
+            number += 1
+            aside = url.appendingPathExtension("unreadable-\(number)")
+        }
+        do { try write(data, to: aside) } catch { return nil }
+        if let whole { return (whole.compactMap(\.value), true) }
+        return (objects(in: data).compactMap { try? decoder.decode(Row.self, from: $0) }, true)
+    }
+
+    /// The complete objects directly inside an array that does not parse as a whole.
+    private static func objects(in data: Data) -> [Data] {
+        var found: [Data] = []
+        var depth = 0
+        var start = data.startIndex
+        var quoted = false
+        var escaped = false
+        for index in data.indices {
+            let byte = data[index]
+            if quoted {
+                if escaped { escaped = false }
+                else if byte == UInt8(ascii: "\\") { escaped = true }
+                else if byte == UInt8(ascii: "\"") { quoted = false }
+            } else if byte == UInt8(ascii: "\"") {
+                quoted = true
+            } else if byte == UInt8(ascii: "{") {
+                if depth == 0 { start = index }
+                depth += 1
+            } else if byte == UInt8(ascii: "}"), depth > 0 {
+                depth -= 1
+                if depth == 0 { found.append(data[start...index]) }
             }
         }
-        return read
+        return found
     }
 
     struct Lossy<Value: Decodable>: Decodable {
@@ -194,6 +230,11 @@ enum StoreFile {
             value = try? Value(from: decoder)
         }
     }
+}
+
+/// The queue's file is there but cannot be read now, so nothing can be added to it.
+struct StoreUnavailable: Error, LocalizedError {
+    var errorDescription: String? { "The queue on this phone cannot be read right now. Try again." }
 }
 
 /// Observers of a store: each gets the latest snapshot, at once and after every change.
@@ -226,14 +267,62 @@ public actor OutboxStore {
 
     public nonisolated let directory: URL
     private let manifest: URL
+    /// Empty, and never saved, while the manifest cannot be read.
     private var notes: [OutboxNote]
+    private var readable: Bool
     private var watchers = Watchers<[OutboxNote]>()
 
     public init(directory: URL) {
         self.directory = directory
         self.manifest = directory.appendingPathComponent("outbox.json")
         StoreFile.prepare(directory)
-        self.notes = StoreFile.readRows(OutboxNote.self, from: manifest)
+        let found = Self.load(manifest, in: directory)
+        self.notes = found ?? []
+        self.readable = found != nil
+    }
+
+    private static func load(_ manifest: URL, in directory: URL) -> [OutboxNote]? {
+        guard let found = StoreFile.readRows(OutboxNote.self, from: manifest) else { return nil }
+        if !found.damaged { return found.rows }
+        let rows = found.rows + orphans(in: directory, known: found.rows)
+        if let data = try? JSONEncoder().encode(rows) { try? StoreFile.write(data, to: manifest) }
+        return rows
+    }
+
+    /// Recordings whose rows were lost with the manifest. Whose they are is unknown, so they are
+    /// kept unsent for the person to claim or delete.
+    private static func orphans(in directory: URL, known: [OutboxNote]) -> [OutboxNote] {
+        let types = ["m4a": "audio/mp4", "caf": "audio/x-caf", "ogg": "audio/ogg", "aac": "audio/aac"]
+        let files = FileManager.default
+        let taken = Set(known.map(\.fileName))
+        let names = (try? files.contentsOfDirectory(atPath: directory.path)) ?? []
+        return names.sorted().compactMap { name in
+            let file = directory.appendingPathComponent(name)
+            let id = file.deletingPathExtension().lastPathComponent
+            // One with a note beside it is still being recorded or filed.
+            guard let mediaType = types[file.pathExtension], !taken.contains(name),
+                  !names.contains("\(id).rec"),
+                  let attributes = try? files.attributesOfItem(atPath: file.path),
+                  let size = (attributes[.size] as? NSNumber)?.int64Value, size > 0,
+                  let hash = try? sha256Of(fileAt: file)
+            else { return nil }
+            let written = attributes[.modificationDate] as? Date ?? Date()
+            return OutboxNote(
+                id: id, fileName: name, mediaType: mediaType, byteSize: size, contentHash: hash,
+                durationMs: 0, spaceId: "", recordedAtEpochMs: epochMillis(written)
+            )
+        }
+    }
+
+    /// Reads the manifest if it could not be read before.
+    @discardableResult
+    private func open() -> Bool {
+        if readable { return true }
+        guard let found = Self.load(manifest, in: directory) else { return false }
+        notes = found
+        readable = true
+        watchers.send(all())
+        return true
     }
 
     public nonisolated func fileURL(for note: OutboxNote) -> URL {
@@ -242,12 +331,14 @@ public actor OutboxStore {
 
     /// Every row, newest first.
     public func all() -> [OutboxNote] {
-        notes.sorted { $0.recordedAtEpochMs > $1.recordedAtEpochMs }
+        open()
+        return notes.sorted { $0.recordedAtEpochMs > $1.recordedAtEpochMs }
     }
 
     /// What to send next, oldest first. `sending` rows too: a killed upload leaves one behind.
     public func pending() -> [OutboxNote] {
-        notes.filter(\.isQueued).sorted { $0.recordedAtEpochMs < $1.recordedAtEpochMs }
+        open()
+        return notes.filter(\.isQueued).sorted { $0.recordedAtEpochMs < $1.recordedAtEpochMs }
     }
 
     public func changes() -> AsyncStream<[OutboxNote]> {
@@ -258,6 +349,7 @@ public actor OutboxStore {
 
     /// Returns only once the row is on disk; an id already queued is left alone.
     public func insert(_ note: OutboxNote) throws {
+        guard open() else { throw StoreUnavailable() }
         if notes.contains(where: { $0.id == note.id }) { return }
         notes.append(note)
         do {
@@ -276,13 +368,23 @@ public actor OutboxStore {
         update(id) { $0.sentBytes = sent }
     }
 
-    public func markSent(id: String, evidenceId: String) {
-        update(id) {
+    /// False when the sent state could not be saved; the row is then left as it was, and the
+    /// audio must stay.
+    @discardableResult
+    public func markSent(id: String, evidenceId: String) -> Bool {
+        guard open() else { return false }
+        guard let before = notes.first(where: { $0.id == id }) else { return true }
+        let saved = update(id) {
             $0.state = .sent
             $0.evidenceId = evidenceId
             $0.sentBytes = $0.byteSize
             $0.lastError = nil
         }
+        if !saved, let index = notes.firstIndex(where: { $0.id == id }) {
+            notes[index] = before
+            watchers.send(all())
+        }
+        return saved
     }
 
     public func markFailure(id: String, state: OutboxNote.State, error: String) {
@@ -300,6 +402,7 @@ public actor OutboxStore {
 
     /// Forgets the row. The audio is the caller's to delete: see `discard`.
     public func delete(id: String) {
+        open()
         guard notes.contains(where: { $0.id == id }) else { return }
         notes.removeAll { $0.id == id }
         try? save()
@@ -313,17 +416,21 @@ public actor OutboxStore {
 
     /// Removes the audio once the server holds it. §17.1 allows a cache, not a second archive.
     public func discardRecording(id: String) {
+        open()
         guard let note = notes.first(where: { $0.id == id }) else { return }
         try? FileManager.default.removeItem(at: fileURL(for: note))
     }
 
-    private func update(_ id: String, _ change: (inout OutboxNote) -> Void) {
-        guard let index = notes.firstIndex(where: { $0.id == id }) else { return }
+    @discardableResult
+    private func update(_ id: String, _ change: (inout OutboxNote) -> Void) -> Bool {
+        open()
+        guard let index = notes.firstIndex(where: { $0.id == id }) else { return false }
         change(&notes[index])
-        try? save()
+        return (try? save()) != nil
     }
 
     private func save() throws {
+        guard readable else { throw StoreUnavailable() }
         defer { watchers.send(all()) }
         try StoreFile.write(JSONEncoder().encode(notes), to: manifest)
     }
