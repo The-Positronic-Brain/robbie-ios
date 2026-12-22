@@ -6,22 +6,29 @@ with the web and desktop clients, and why it owns the Apple Watch app too.
 
 ## What it does
 
-Records a voice note and gets it to the Brain Server, including when there is no network at the
-moment you speak. That is Fase 5's gate (§27) — _"a voice capture made offline syncs, becomes
-reviewable evidence, and appears in a context pack"_ — and it is the whole of this first pass.
+The iPhone app, after the Android phone app:
+
+- pairs with your Brain Server by scanning the QR code the web app shows, or by typing the
+  address and code; the phone signs in with its own key, kept in the Keychain;
+- records voice notes, also with the screen locked, and writes text notes; both are kept on the
+  phone first and sent when there is a connection, to the organization you chose;
+- shows what needs you, your notes and what is still waiting on the phone;
+- plays a recording beside its transcript, lets you correct lines and cite one as a claim;
+- settings for notifications and your devices; local notifications from the server's inbox.
+
+Missions, the belief map, review, "What I know", search and the inbox have their entry points and
+show a placeholder for now.
 
 ```
-RobbieKit/   the wire client, the outbox and sync. No UIKit, so it is testable anywhere.
-Robbie/      the app: connect, record, queue, watch transcripts arrive.
-             the watchOS target is not built yet (ADR 0017).
+RobbieKit/   wire client, queues, pairing, screen state. No UIKit, so it is testable anywhere.
+Robbie/      the app: SwiftUI screens, microphone, camera, notifications, background tasks.
+             The watchOS app is not part of this project yet (ADR 0017).
 ```
 
 ## Building it
 
-You need [XcodeGen](https://github.com/yonaskolb/XcodeGen). `Robbie.xcodeproj` is generated from
-`project.yml` and is not committed: a pbxproj is a few thousand lines of generated object graph
-that conflicts on every branch and that nobody reviews, and `project.yml` is eighty lines that
-say the same thing.
+You need Xcode and [XcodeGen](https://github.com/yonaskolb/XcodeGen). `Robbie.xcodeproj` is
+generated from `project.yml` and is not committed.
 
 ```bash
 brew install xcodegen
@@ -30,175 +37,75 @@ xcodegen generate
 open Robbie.xcodeproj
 ```
 
-Set your own team under **Signing & Capabilities** — `DEVELOPMENT_TEAM` is deliberately empty in
-`project.yml`, because it is yours and not the repository's.
+1. In **Signing & Capabilities** pick your team. A free Apple account is enough: the app uses no
+   capability that needs a paid one.
+2. If Xcode says the bundle identifier is taken, change `ROBBIE_BUNDLE_ID` at the top of
+   `project.yml` and generate again.
+3. Choose your iPhone and press Run. The first time, iOS asks for Developer Mode (Settings →
+   Privacy & Security) and, with a free account, to trust the developer (Settings → General →
+   VPN & Device Management). A free account's build stops opening after seven days.
 
-Re-run `xcodegen generate` after pulling a change to `project.yml`. Adding or removing a Swift
-file needs no regeneration: the target is a folder reference.
+Your server has to be reached over **https**. Plain http is accepted only by a Debug build, and
+only for addresses on your own network.
 
-**If you would rather not use XcodeGen**, make a new iOS App project, delete its generated
-sources, add `Robbie/Sources` and `RobbieKit` (File → Add Package Dependencies → Add Local), and
-copy the `info:` block from `project.yml` into the target's Info.plist. The four keys under it
-are load-bearing; see below.
+Run `xcodegen generate` again after pulling a change to `project.yml` or adding a file.
+
+### Demo mode
+
+A Debug build started with `-robbie-demo` runs on invented data with no server and no network.
+`-robbie-screen <name>` opens one screen: `pair`, `home`, `all-notes`, `note`, `written`,
+`write`, `inbox`, `settings`, `review`, `known`, `search`, `graph`, `missions`, `new-mission`,
+`mission`, `questions`, `suggestions`. Neither is compiled into a Release build.
 
 ### Tests
-
-`RobbieKit` is a Swift package, so its tests run with no simulator, no scheme, and no Mac:
 
 ```bash
 cd robbie-ios/RobbieKit && swift test
 ```
 
-43 of them, covering where an interrupted upload resumes from, what happens when the server
-refuses, what survives a relaunch, and the queued-decision path below (the payload digest
-against vectors from the server's own function, the drain, the store). Two more,
-`LiveServerTests`, run against a real Brain Server when `ROBBIE_LIVE_URL`, `ROBBIE_LIVE_TOKEN`,
-`ROBBIE_LIVE_ORG` and `ROBBIE_LIVE_SPACE` are set, and skip otherwise. **These are the tests that were actually run before this
-was committed**; the app target was written on Linux and first compiled in CI afterwards. See
-"What has not been verified" below.
+They run with no simulator and no Mac. `LiveServerTests` also runs against a real Brain Server
+when `ROBBIE_LIVE_URL`, `ROBBIE_LIVE_TOKEN`, `ROBBIE_LIVE_ORG` and `ROBBIE_LIVE_SPACE` are set,
+and skips otherwise.
 
-### Connecting to your server
+## Info.plist keys are load-bearing
 
-Get a token on the machine running the Brain Server:
-
-```bash
-pnpm dev:token alice
-```
-
-Then enter your server's address, that token, and the organization id. Sign-in is the same
-development stopgap as every other client — §7.5 specifies OIDC with PKCE and that provider is
-not wired up anywhere yet.
-
-`NSAllowsLocalNetworking` is set, so the app can reach a server at `http://192.168.x.x:8080` on
-your own network but not over plain HTTP anywhere else. That is the narrow version of the
-exception; `NSAllowsArbitraryLoads` is the wide one and is not set.
-
-## Four things in the Info.plist are load-bearing
-
-Generated from the `info:` block in `project.yml`, and each one is a behaviour rather than a
-formality:
+Generated from the `info:` block in `project.yml`:
 
 | Key                                   | Without it                                                |
 | ------------------------------------- | --------------------------------------------------------- |
 | `NSMicrophoneUsageDescription`        | The app crashes the first time it asks for the microphone |
+| `NSCameraUsageDescription`            | The app crashes when asked to scan the pairing code       |
+| `NSLocalNetworkUsageDescription`      | A server on your own network cannot be asked for          |
 | `UIBackgroundModes: audio`            | Recording stops when the screen locks                     |
-| `UIBackgroundModes: processing`       | The outbox drains only while the app is open              |
+| `UIBackgroundModes: processing`       | The queues drain only while the app is open               |
+| `UIBackgroundModes: fetch`            | The inbox is asked only while the app is open             |
 | `BGTaskSchedulerPermittedIdentifiers` | `BGTaskScheduler.register` raises at launch               |
 
 ## Where this differs from the Android client
 
-Both apps do the same thing and reach the same endpoints. Three differences are deliberate and
-worth knowing before you read either one expecting the other.
-
-**Audio is AAC in an MP4 container, not OGG/Opus.** iOS cannot encode Opus outside a CAF
-container, and CAF is the more obscure thing to hand a transcoder. Both are 16 kHz mono at
-24 kbps, which is what [faster-whisper](https://github.com/The-Positronic-Brain/robbie/blob/main/adr/0018-transcription-and-diarization.md)
-resamples to anyway. This is why `media_type` is declared per upload rather than assumed by the
-server: the wire carries `audio/mp4` from an iPhone and `audio/ogg` from an Android.
-
-**The outbox is a JSON manifest, not SQLite.** Room is first-party on Android; the iOS
-equivalent is SwiftData, which would bring a schema, a migration story and a dependency on the
-UI process's model container to hold a list of the notes made since the phone last had signal.
-A single-writer actor over an atomic rename gives that list the one property it needs, which is
-that a crash mid-write leaves the previous manifest intact. `OutboxStoring` is where the swap
-happens if the queue ever grows past what a person could have recorded offline.
-
-**Background uploading is weaker here, and it is not a bug.** `WorkManager` guarantees a queued
-job eventually runs and waits for connectivity to do it. `BGTaskScheduler` promises only that it
-may. The iOS mechanism that would close the gap is a background `URLSession`, which continues
-transfers after the app is suspended — but the resumable protocol is a sequential loop of
-`PATCH`es whose next offset comes from the previous response, and a background session delivers
-responses to a delegate after relaunch rather than inline. Moving to it is a redesign of
-`Uploader`, not a configuration change. In practice a note recorded offline uploads the next
-time its owner opens the app, which is the same moment they would look for it. **This is the
-right next piece of work on this app.**
-
-There is also one place where iOS is stricter, and the code reflects it: files are encrypted
-with `.complete` protection by default, so both the outbox manifest and the Keychain entry are
-explicitly lowered to `...UntilFirstUserAuthentication`. A background upload runs when nobody is
-looking at the screen, and a queue that can only be read while unlocked is not an offline
-outbox.
-
-## Where this lags the Android client
-
-Two things the Android app now does and this one does not, both added after this app was
-written:
-
-- **Correcting a transcript** — `PATCH /v1/evidence/{id}/transcript` (§3.9, ADR 0018). The
-  server keeps what the model produced beside the correction, so the screen shows which lines a
-  person touched and can put them back. `TranscriptSegment` here has no `original_content`,
-  `original_speaker` or `edited_at`, and `AudioEvidence` has no `transcript_edited_at`.
-- **Citing a line into a mission** — `POST /v1/claims/proposals` with `segment_id` support.
-  This is the step that gets something said out loud into a context pack, because packs are
-  compiled from claims and the evidence they cite. Without it a recording made on an iPhone is
-  searchable and never reaches an agent.
-
-Two more, whose wire half now exists in `RobbieKit` and whose screens do not:
-
-- **Reviewing claims** — `BrainClient.reviewQueue(spaceIds:)` reads the queue, and
-  `claimAcceptCommand` / `claimRetractCommand` queue a decision. The Android `ReviewScreen.kt` is
-  the screen to mirror: in-doubt claims first, "Accept on my word" when there is nothing to
-  cite (`ReviewClaim.acceptNeedsAssertion`), a confirmation before withdrawing.
-- **Writing a note** — `textCaptureCommand` queues a Markdown note. Close the editor only after
-  `CommandStore.insert` returns: it throws if the row could not be written.
-
-Both go through `CommandStore` and `CommandSender`, the port of Android's command queue: kept on
-the phone first, sent in order through `POST /v1/client-commands/batch`, a refusal kept with the
-server's words until the person dismisses it.
-
-None of these is hard: each is one method on `BrainClient` or one call into the queue, and one
-screen. The wire shapes to mirror
-are in `packages/contracts/src/uploads.ts` (`CorrectTranscriptBody`) and
-`packages/contracts/src/cognition.ts` (`ProposeClaimBody`), and
-`robbie-android/core/.../Transcripts.kt` holds the rule for which lines a correction
-sends — worth reading before writing the Swift, because it is the part that goes quietly wrong.
+- **Audio is AAC in an MP4 container, not Ogg/Opus**: iOS cannot write Ogg. Both are 16 kHz
+  mono. To play an Android recording, its Opus packets are rewrapped into CAF on the phone.
+  WebM recordings (from a browser) cannot be played here.
+- **Background work is weaker.** iOS runs background tasks when it chooses to. Sending also
+  happens whenever the app is in front or the network returns.
+- **The queues are JSON manifests**, not SQLite.
+- **No share sheet target** yet: it needs a second target and an App Group.
 
 ## What has not been verified
 
-`RobbieKit` builds and its 43 tests pass on Swift 6.4.4 on Linux (the `swift` Docker image), and
-the command queue was run end to end against a local Brain Server: a queued note was accepted,
-stored as Markdown and attributed to the device, and the review queue decoded. The app
-target was written on Linux, where there is no iOS SDK, and **first compiled on a macOS CI
-runner** (`xcodebuild` for the iOS Simulator, unsigned): it needed one fix, a public initializer
-on `Uploader.Result`, and then built. That proves it compiles, nothing more: no test target
-exercises the app, and it has not been launched in a simulator or on a device. The likeliest
-runtime friction is in `Recorder.swift`, where `@Observable` sits on an `NSObject` subclass that
-is also an `AVAudioRecorderDelegate`.
+The app target has no tests and was written on Linux, where there is no iOS SDK: only the CI
+build (iOS Simulator, unsigned) compiles it. It has not been run on a device, so these are
+untried there: recording with the screen locked and through interruptions, the camera scanner,
+background sending, notifications, playback of Android recordings, VoiceOver and large text.
 
-Nothing here has been run against a real Brain Server from a real phone, and the app target has
-not been compiled since the command queue was added (no Mac here).
+## Icons
 
-## Not built yet
-
-- **Missions, review and approvals** (§2.3). The endpoints exist, and `RobbieKit` has the review
-  queue and the decisions; the screens do not.
-- **The share extension** — a separate target with its own sandbox, writing into an App Group
-  container the main app reads. §2.3 asks for it; nothing here provides it.
-- **Notifications** (§2.3) — needs a device-token table and an APNs sender on the server.
-- **Device registration** (§7.5). The app authenticates as the person, not as a device, so
-  per-device revocation is not possible yet.
-- **The watchOS target** (ADR 0017) — record on the wrist, hand the file to the phone with
-  `WCSession.transferFile`. It belongs in this project rather than a separate one, because a
-  watchOS app is embedded in the iOS bundle and `WCSession` pairs the two. It never talks to the
-  server: §17.1 puts `device_identity`, `pending_outbox` and `upload_chunks` on the phone.
-  `WKExtendedRuntimeSession` is what keeps a recording alive after the wrist drops.
-
-## Reading it
-
-Nothing here imports from `robbie-android`. The wire contract in `contract/openapi.json` is the
-only shared artefact. It is a pinned copy, refreshed by hand; nothing checks it for drift yet.
-
-Start at `RobbieKit/Sources/RobbieKit/Uploader.swift` — the resume logic is where the thinking
-is. `Contracts.swift` is meant to be read side by side with `packages/contracts/src/uploads.ts`;
-that comparison is the review a generated client would not permit.
-
-The words for the four standing states and for what is happening to a note come from
-`packages/ui`, copied into `UI/Vocabulary.swift` with a comment saying where from — so a person
-who records on their phone and reads on the web sees one note that does not change its mind
-about what is happening to it.
+The icons are from [Lucide](https://lucide.dev), ISC licence, Copyright (c) Lucide Contributors;
+portions Copyright (c) 2013-2022 Cole Bemis (Feather, MIT). Licence text:
+<https://github.com/lucide-icons/lucide/blob/main/LICENSE>.
 
 ## Core repository
 
 This app lives apart from the Brain Server. Architecture decisions, the threat model and the API
-are in [https://github.com/The-Positronic-Brain/robbie](https://github.com/The-Positronic-Brain/robbie). `contract/openapi.json` is a pinned copy of the core's `docs/openapi.json`;
-refresh it deliberately when you adopt a newer core release.
+are in <https://github.com/The-Positronic-Brain/robbie>. `contract/openapi.json` is a pinned copy
+of the core's `docs/openapi.json`; refresh it deliberately when you adopt a newer core release.

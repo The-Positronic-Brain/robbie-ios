@@ -1,31 +1,52 @@
+import RobbieKit
 import SwiftUI
+import UIKit
+import UserNotifications
 
-/**
- Robbie for iOS (spec §2.3).
-
- One screen and one job in this first pass: record a voice note and get it to the Brain Server,
- including when there is no network at the moment you speak. That is Fase 5's gate (§27) — "a
- voice capture made offline syncs, becomes reviewable evidence, and appears in a context pack".
-
- Missions, review and approvals are not here yet. Neither is the watch app, which belongs in this
- project rather than a separate one because `WCSession` pairs a watchOS target with the iOS
- bundle that embeds it (ADR 0017).
- */
 @main
 struct RobbieApp: App {
-    @State private var model = AppModel()
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
     var body: some Scene {
         WindowGroup {
-            Group {
-                if model.signedIn {
-                    NotesView()
-                } else {
-                    ConnectView()
-                }
-            }
-            .environment(model)
-            .task { await model.start() }
+            MainView()
+                .environment(AppServices.shared)
+                .environment(AppServices.shared.model)
+                .environment(AppServices.shared.router)
         }
+    }
+}
+
+/// What has to happen before launch finishes: background tasks and the notification delegate.
+final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+
+    func application(
+        _ application: UIApplication,
+        didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
+    ) -> Bool {
+        UNUserNotificationCenter.current().delegate = self
+        BackgroundSync.shared.register()
+        _ = AppServices.shared
+        return true
+    }
+
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+    ) {
+        completionHandler([.banner, .list, .sound])
+    }
+
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
+        let info = response.notification.request.content.userInfo
+        let noteId = info[Notifier.openNoteKey] as? String
+        let notificationId = info[Notifier.notificationIdKey] as? String
+        Task { @MainActor in AppServices.shared.opened(noteId: noteId, notificationId: notificationId) }
+        completionHandler()
     }
 }

@@ -75,6 +75,23 @@ final class CaptureSessionTests: XCTestCase {
         XCTAssertEqual(session.phase, .idle)
     }
 
+    func testATakeThatCannotBeQueuedIsReportedAndItsAudioKept() async throws {
+        // A directory where the manifest goes: every insert throws.
+        try FileManager.default.createDirectory(
+            at: directory.appendingPathComponent("outbox.json/blocked"), withIntermediateDirectories: true
+        )
+        press("a")
+        await begin(FakeMic())
+        time = 900
+        session.stop()
+        await session.settle()
+        XCTAssertEqual(session.unsaved, 1)
+        XCTAssertEqual(filed, 0)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: audio("a").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: directory.appendingPathComponent("a.rec").path))
+        XCTAssertEqual(session.phase, .idle)
+    }
+
     func testATapWhileStartingMeansStopAndTheMicrophoneStaysShut() async {
         let mic = FakeMic()
         press("a")

@@ -57,6 +57,8 @@ public final class CaptureSession {
 
     public private(set) var state = CaptureState()
     public var phase: CapturePhase { state.phase }
+    /// Moves when a finished take could not be queued; its audio and sidecar stay for recovery.
+    public private(set) var unsaved = 0
 
     @ObservationIgnored private var take: Take?
     @ObservationIgnored private var work: Task<Void, Never>?
@@ -160,7 +162,7 @@ public final class CaptureSession {
             await Task.detached { try? recordings.stopping(file) }.value
             let usable = await closing.microphone?.stop() ?? false
             // A failure here leaves the sidecar for recovery.
-            let filed = await Task.detached { () -> Bool in
+            let filed = await Task.detached { () -> Bool? in
                 let size = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? NSNumber
                 guard usable, (size?.int64Value ?? 0) > 0 else {
                     recordings.abandon(file)
@@ -170,11 +172,13 @@ public final class CaptureSession {
                     try recordings.finish(file, durationMs: durationMs)
                     return try await recordings.file(file)
                 } catch {
-                    return false
+                    return nil
                 }
             }.value
+            // Counted before `onIdle`, which is where the app looks.
+            if filed == nil { self.unsaved += 1 }
             self.done()
-            if filed { self.onFiled() }
+            if filed == true { self.onFiled() }
         }
     }
 
