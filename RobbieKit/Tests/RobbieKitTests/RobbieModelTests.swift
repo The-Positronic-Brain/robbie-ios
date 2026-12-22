@@ -1,0 +1,158 @@
+import XCTest
+@testable import RobbieKit
+
+private let spacesBody = """
+    {"user":{"id":"ines","display_name":"Ines"},"device_id":"device-1","organizations":[],
+     "spaces":[{"id":"ines-private","name":"Ines","kind":"personal","role":"owner"}]}
+    """
+
+private final class Hooks: PlatformHooks, @unchecked Sendable {
+    let calls = Box<[String]>([])
+    func post(_ notification: NotificationPresentation) async -> Bool { note("post \(notification.id)"); return true }
+    func cancelAllNotifications() {}
+    func deletePlaybackFiles() {}
+    func deletePlaybackFile(evidenceId: String) {}
+    func scheduleUpload() { note("upload") }
+    func scheduleInboxPoll() { note("poll") }
+    func cancelInboxPoll() { note("no poll") }
+    private func note(_ text: String) { calls.change { $0.append(text) } }
+}
+
+/// The whole of it wired together against a server that answers from a table.
+@MainActor
+final class RobbieModelTests: XCTestCase {
+
+    private let server = FakeBrain()
+    private let hooks = Hooks()
+    private let sessions = InMemorySessionStore()
+    private var directory: URL!
+
+    override func setUp() async throws {
+        directory = temporaryDirectory(self)
+        answering()
+    }
+
+    /// `revoked` refuses the device; `offline` fails everything but what pairs.
+    private func answering(revoked: Bool = false, offline: Bool = false) {
+        server.handler.value = { request in
+            let session = #"{"device_id":"device-1","organization_id":"org-1","access_token":"t1","expires_in":3600}"#
+            switch request.path {
+            case "/v1/devices/enroll": return (201, session)
+            case "/v1/devices/challenges":
+                return revoked ? (401, #"{"title":"Unauthorized","status":401}"#) : (200, #"{"nonce":"n","expires_in":60}"#)
+            case "/v1/devices/tokens": return (200, session)
+            default: break
+            }
+            if offline { throw URLError(.notConnectedToInternet) }
+            if revoked { return (401, #"{"title":"Unauthorized","status":401}"#) }
+            if request.path == "/v1/me" { return (200, spacesBody) }
+            return (200, #"{"items":[]}"#)
+        }
+    }
+
+    private func core(key: any SigningKey = InMemorySigningKey()) -> AppCore {
+        AppCore(directory: directory, sessions: sessions, key: key, hooks: hooks, transport: server.transport)
+    }
+
+    private func paired() async -> RobbieModel {
+        let model = RobbieModel(core: core())
+        await model.start()
+        model.pair(baseUrl: "https://brain.example/", code: "code", deviceName: "")
+        await model.settle()
+        return model
+    }
+
+    func testPairingSignsInAsADeviceAndReadsWhatItMayUse() async throws {
+        let model = await paired()
+        XCTAssertTrue(model.paired)
+        XCTAssertNil(model.error)
+        XCTAssertEqual(model.spaces.map(\.id), ["ines-private"])
+        let enroll = try XCTUnwrap(server.requests("/v1/devices/enroll").first)
+        XCTAssertEqual(try JSONDecoder().decode(EnrollDeviceBody.self, from: enroll.body).name, "Phone")
+        let me = try XCTUnwrap(server.requests("/v1/me").first)
+        XCTAssertEqual(me.headers.first { $0.key.lowercased() == "authorization" }?.value, "Bearer t1")
+        XCTAssertEqual(me.headers.first { $0.key.lowercased() == "x-robbie-organization" }?.value, "org-1")
+        XCTAssertTrue(hooks.calls.value.contains("poll"))
+    }
+
+    func testAFailedPairingSaysWhyAndStaysOnThePairingScreen() async {
+        server.handler.value = { _ in (401, #"{"title":"Unauthorized","status":401,"detail":"That code has expired."}"#) }
+        let model = RobbieModel(core: core())
+        model.pair(baseUrl: "https://brain.example", code: "old", deviceName: "Phone")
+        await model.settle()
+        XCTAssertFalse(model.paired)
+        XCTAssertNil(sessions.load())
+        XCTAssertNotNil(model.error)
+    }
+
+    func testAnExpiredTokenIsRenewedByChallengeOnce() async {
+        _ = await paired()
+        sessions.clearToken()
+        answering()
+        _ = await core().uploadPass()
+        XCTAssertEqual(server.requests("/v1/devices/challenges").count, 1)
+    }
+
+    func testANoteWrittenOfflineWaitsAndIsSentLater() async {
+        let model = await paired()
+        answering(offline: true)
+        let result = Box<String?>("unset")
+        model.writeNote(title: "Train", text: "Written offline", onResult: { result.value = $0 })
+        await model.settle()
+        XCTAssertNil(result.value)
+        XCTAssertEqual(model.queuedCommands.map(\.spaceId), ["ines-private"])
+        XCTAssertEqual(model.unsentItems, Unsent(waiting: 1, refused: 0))
+        let pending = await model.core.commands.pending()
+        XCTAssertEqual(pending.count, 1)
+    }
+
+    func testARevokedPhoneGoesBackToPairingAndKeepsWhatWasNotSent() async throws {
+        let model = await paired()
+        answering(offline: true)
+        model.writeNote(title: "", text: "Not sent yet", onResult: { _ in })
+        await model.settle()
+        let audio = model.core.newRecordingFile()
+        try Data([1, 2, 3]).write(to: audio)
+        try await model.core.outbox.insert(OutboxNote(
+            id: "n1", fileName: audio.lastPathComponent, mediaType: "audio/mp4", byteSize: 3, contentHash: "h",
+            durationMs: 1, spaceId: "ines-private", recordedAtEpochMs: 1, accountId: "ines"
+        ))
+
+        answering(revoked: true)
+        model.refresh(userInitiated: true)
+        await model.settle()
+
+        XCTAssertNil(sessions.load())
+        XCTAssertFalse(model.paired)
+        XCTAssertEqual(model.error, AppCore.revokedNotice)
+        let rows = await model.core.outbox.all()
+        XCTAssertEqual(rows.map(\.state), [.pending])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: audio.path))
+        let commands = await model.core.commands.pending()
+        XCTAssertEqual(commands.count, 1)
+        // The next launch still says why.
+        XCTAssertEqual(RobbieModel(core: core()).error, AppCore.revokedNotice)
+    }
+
+    func testAFirstRunForgetsAPairingLeftInTheKeychain() {
+        let left = InMemorySessionStore(session: PairedSession(baseUrl: "https://a", organizationId: "o", deviceId: "d"))
+        _ = AppCore(directory: directory, sessions: left, key: InMemorySigningKey())
+        XCTAssertNil(left.load())
+    }
+
+    func testTheFirstIosAppsRecordingsSurviveAndAreSentAfterPairing() async throws {
+        let recordings = directory.appendingPathComponent("recordings", isDirectory: true)
+        try FileManager.default.createDirectory(at: recordings, withIntermediateDirectories: true)
+        try Data([1, 2, 3]).write(to: recordings.appendingPathComponent("old.m4a"))
+        try Data("""
+            [{"id":"old","fileName":"old.m4a","mediaType":"audio/mp4","byteSize":3,"contentHash":"h","durationMs":1,
+              "spaceId":"ines-private","diarize":false,"recordedAt":"2026-01-02T03:04:05Z","sentBytes":0,
+              "state":"pending","attempts":0}]
+            """.utf8).write(to: recordings.appendingPathComponent("outbox.json"))
+        let model = await paired()
+        let rows = await model.core.outbox.all()
+        XCTAssertEqual(rows.map(\.id), ["old"])
+        XCTAssertEqual(rows.first?.accountId, "ines")
+        XCTAssertEqual(model.queued.map(\.id), ["old"])
+    }
+}

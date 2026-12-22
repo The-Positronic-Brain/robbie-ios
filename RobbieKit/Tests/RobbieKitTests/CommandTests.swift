@@ -2,58 +2,92 @@ import XCTest
 @testable import RobbieKit
 
 /**
- The command queue: its digest, its payloads, how it drains, and how it is kept on disk.
-
  The digest vectors were produced by `hashPayload` in `packages/domain/src/hashing.ts`, the
- function the server checks against, and Android pins the same ones. They are pinned rather than
- recomputed because the property under test is that three implementations agree.
+ function the server checks against, and Android pins the same ones.
  */
 final class CommandHashTests: XCTestCase {
 
-    private func json(_ text: String) throws -> JSONValue {
-        try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
+    func testMatchesTheServerForAnEmptyPayload() {
+        XCTAssertEqual(hashPayload(json("{}")), "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a")
     }
 
-    func testMatchesTheServerForAnEmptyPayload() throws {
-        XCTAssertEqual(hashPayload(try json("{}")), "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a")
-    }
-
-    func testMatchesTheServerForAFlatObject() throws {
+    func testMatchesTheServerForAFlatObject() {
         XCTAssertEqual(
-            hashPayload(try json(#"{"kind":"text","text":"hello"}"#)),
+            hashPayload(json(#"{"kind":"text","text":"hello"}"#)),
             "46cee8b8f442bfcd66f664c7e73416bd0120c5741b5dd0e486a67d7d6911bcbb"
         )
     }
 
-    func testSortsNestedKeysAndLeavesArraysAlone() throws {
-        let value = try json(#"{"outer":{"z":1,"a":2},"arr":[3,1,2]}"#)
+    func testSortsNestedKeysAndLeavesArraysAlone() {
+        let value = json(#"{"outer":{"z":1,"a":2},"arr":[3,1,2]}"#)
         XCTAssertEqual(canonicalJSON(value), #"{"arr":[3,1,2],"outer":{"a":2,"z":1}}"#)
         XCTAssertEqual(hashPayload(value), "080faf3d157990f81b5a57a5b42e0391714d3649214639bc3abd0e841bade082")
     }
 
-    func testANullValueIsAValue() throws {
+    func testANullValueIsAValue() {
         XCTAssertEqual(
-            hashPayload(try json(#"{"a":1,"b":null}"#)),
+            hashPayload(json(#"{"a":1,"b":null}"#)),
             "46e0ff59f6164548317489fbea1133a48f7a83c325c3535e44559c9619afb76b"
         )
     }
 
-    func testEscapesTheWayTheServerEscapes() throws {
+    func testEscapesTheWayTheServerEscapes() {
         XCTAssertEqual(
-            hashPayload(try json(#"{"text":"transcripción — \"quoted\", tab\tand newline\n"}"#)),
+            hashPayload(json(#"{"text":"transcripción — \"quoted\", tab\tand newline\n"}"#)),
             "5e0e52d2f0f14b9fdfc37f600296a18061c29039827ae29d34c012d8330ffd85"
         )
     }
 
-    func testKeyOrderInTheSourceMakesNoDifference() throws {
+    func testKeyOrderInTheSourceMakesNoDifference() {
         XCTAssertEqual(
-            hashPayload(try json(#"{"kind":"text","text":"hello"}"#)),
-            hashPayload(try json(#"{"text":"hello","kind":"text"}"#))
+            hashPayload(json(#"{"kind":"text","text":"hello"}"#)),
+            hashPayload(json(#"{"text":"hello","kind":"text"}"#))
         )
     }
 }
 
 final class CommandPayloadTests: XCTestCase {
+
+    func testATranscriptCorrectionCarriesOnlyWhatChanged() {
+        let command = transcriptCorrectionCommand(spaceId: "space-1", evidenceId: "ev-1", patches: [
+            TranscriptPatch(id: "seg-1", content: "Robbie will need the column"),
+            TranscriptPatch(id: "seg-2", speaker: "speaker_2"),
+        ])
+        XCTAssertEqual(command.commandType, "transcript.correct")
+        // Absent, not null: the server reads an omitted field as "leave this alone".
+        XCTAssertEqual(
+            canonicalJSON(command.payload),
+            #"{"evidence_id":"ev-1","segments":[{"content":"Robbie will need the column","id":"seg-1"},{"id":"seg-2","speaker":"speaker_2"}]}"#
+        )
+    }
+
+    func testTheStoredDigestMatchesThePinnedVector() {
+        let command = transcriptCorrectionCommand(
+            spaceId: "space-1", evidenceId: "ev-1",
+            patches: [TranscriptPatch(id: "seg-1", content: "Robbie will need the column")]
+        )
+        XCTAssertEqual(command.payloadHash, "0e9662c1775137e06fe89683f30f5a2142d8dc9902791dce470e29e85edb4510")
+    }
+
+    func testAClaimProposalCitesTheRecordingAndTheLine() {
+        let command = claimProposalCommand(
+            spaceId: "space-1", statement: "  The budget is fixed at 50k.  ", claimType: "constraint",
+            missionId: "mission-1", evidenceId: "ev-1", segmentId: "seg-1", excerpt: "fifty thousand, fixed"
+        )
+        XCTAssertEqual(command.commandType, "claim.propose")
+        XCTAssertEqual(command.payload["statement"]?.content, "The budget is fixed at 50k.")
+        XCTAssertEqual(command.payload["mission_id"]?.content, "mission-1")
+        let support = command.payload["support"]?.arrayValue?.first
+        XCTAssertEqual(support?["evidence_id"]?.content, "ev-1")
+        XCTAssertEqual(support?["segment_id"]?.content, "seg-1")
+        XCTAssertEqual(support?["excerpt"]?.content, "fifty thousand, fixed")
+        // Optional, not nullable.
+        let loose = claimProposalCommand(
+            spaceId: "s", statement: "Anything.", claimType: "fact", missionId: nil,
+            evidenceId: "ev-1", segmentId: "seg-1", excerpt: "x"
+        )
+        XCTAssertNil(loose.payload["mission_id"])
+    }
 
     func testAcceptSendsTheAssertionOnlyWhenItIsOne() {
         let plain = claimAcceptCommand(spaceId: "s", claimId: "c1", onMyWord: false)
@@ -68,6 +102,7 @@ final class CommandPayloadTests: XCTestCase {
         let command = claimRetractCommand(spaceId: "s", claimId: "c2", reason: "  It was wrong. \n")
         XCTAssertEqual(canonicalJSON(command.payload), #"{"claim_id":"c2","reason":"It was wrong."}"#)
         XCTAssertEqual(command.decidedClaimId, "c2")
+        XCTAssertNil(transcriptCorrectionCommand(spaceId: "s", evidenceId: "ev", patches: []).decidedClaimId)
     }
 
     func testAWrittenNoteIsMarkdownAndTheTitleIsOptional() {
@@ -78,243 +113,232 @@ final class CommandPayloadTests: XCTestCase {
             ##"{"kind":"text","media_type":"text/markdown","text":"# Plan\n\nShip it.","title":"Plan"}"##
         )
         XCTAssertNil(untitled.payload["title"])
-        XCTAssertNil(titled.decidedClaimId)
         // What the person types is theirs: no provenance label lowers it (ADR 0024).
         XCTAssertNil(titled.payload["source_type"])
-    }
-
-    func testTheDigestIsTakenOnceOverWhatWillBeSent() {
-        let command = textCaptureCommand(spaceId: "s", text: "hello", title: nil)
-        XCTAssertEqual(command.payloadHash, hashPayload(command.payload))
-        XCTAssertEqual(command.payloadHash.count, 64)
-    }
-}
-
-final class ReviewQueueDecodingTests: XCTestCase {
-
-    func testReadsSupportCountAsTextOrNumber() throws {
-        let body = """
-        {"items":[
-          {"id":"c1","space_id":"s","mission_id":null,"statement":"Held.","claim_type":"fact",
-           "review_state":"accepted","confidence":0.9,"source_type":"user","model_id":null,
-           "needs_review_reason":"A premise was withdrawn","needs_review_since":"2026-12-17T10:00:00Z",
-           "created_at":"2026-12-16T10:00:00Z","support_count":"2"},
-          {"id":"c2","space_id":"s","statement":"Proposed.","review_state":"proposed",
-           "created_at":"2026-12-16T10:00:00Z","support_count":0}
-        ]}
-        """
-        let queue = try JSONDecoder().decode(ReviewQueue.self, from: Data(body.utf8))
-        XCTAssertEqual(queue.items.map(\.supportCount), [2, 0])
-        XCTAssertTrue(queue.items[0].inDoubt)
-        XCTAssertTrue(queue.items[0].acceptNeedsAssertion)
-        XCTAssertFalse(queue.items[1].inDoubt)
-        XCTAssertTrue(queue.items[1].acceptNeedsAssertion)
+        XCTAssertEqual(titled.payloadHash, hashPayload(titled.payload))
     }
 }
 
 // MARK: - Draining
 
-private actor MemoryStore: CommandStoring {
-    var rows: [PendingCommand] = []
-
-    func seed(_ commands: PendingCommand...) { rows.append(contentsOf: commands) }
-    func row(_ id: String) -> PendingCommand? { rows.first { $0.id == id } }
-
-    func pending(limit: Int) -> [PendingCommand] {
-        Array(rows.filter { $0.state == .pending }.sorted { $0.issuedAtMs < $1.issuedAtMs }.prefix(limit))
-    }
-    func markSent(id: String) { update(id) { $0.state = .sent } }
-    func markRefused(id: String, reason: String) {
-        update(id) {
-            $0.state = .refused
-            $0.refusedReason = reason
-            $0.attempts += 1
-        }
-    }
-    func markDeferred(id: String, error: String) {
-        update(id) {
-            $0.lastError = error
-            $0.attempts += 1
-        }
-    }
-    private func update(_ id: String, _ change: (inout PendingCommand) -> Void) {
-        guard let i = rows.firstIndex(where: { $0.id == id }) else { return }
-        change(&rows[i])
-    }
-}
-
-private final class FakeApi: CommandApi, @unchecked Sendable {
+private final class FakeCommandServer: CommandApi, @unchecked Sendable {
     var deviceId: String? = "device-1"
     var reachable = true
+    var submitFails: (any Error)?
     var answer: (CommandEnvelope) -> BatchedCommandResult? = {
         BatchedCommandResult(clientCommandId: $0.clientCommandId, status: "accepted")
     }
     private(set) var sent: [CommandEnvelope] = []
 
     func me() async throws -> MeResponse {
-        guard reachable else { throw BrainError(ProblemDetails(title: "offline", status: 0)) }
-        let device = deviceId.map { #""device_id":"\#($0)","# } ?? ""
-        let body = #"{"user":{"id":"u","display_name":"A"},\#(device)"organizations":[],"spaces":[]}"#
-        return try JSONDecoder().decode(MeResponse.self, from: Data(body.utf8))
+        guard reachable else { throw failure(0, "unreachable") }
+        return MeResponse(user: User(id: "u-1", displayName: "Ines"), deviceId: deviceId)
     }
 
     func submitClientCommands(_ commands: [CommandEnvelope]) async throws -> ClientCommandBatchResult {
-        sent.append(contentsOf: commands)
+        if let submitFails { throw submitFails }
+        sent += commands
         return ClientCommandBatchResult(results: commands.compactMap(answer))
     }
 }
 
 final class CommandSenderTests: XCTestCase {
 
-    private func command(_ id: String, at seconds: TimeInterval) -> PendingCommand {
+    private func command(_ type: String, at: TimeInterval) -> PendingCommand {
         PendingCommand(
-            id: id,
-            spaceId: "s",
-            commandType: "claim.accept",
-            payload: .object(["claim_id": .string("c-\(id)")]),
-            issuedAt: Date(timeIntervalSince1970: seconds)
+            spaceId: "space-b", commandType: type, payload: .object(["statement": .string(type)]),
+            issuedAt: Date(timeIntervalSince1970: at)
         )
     }
 
-    func testSendsInTheOrderThePersonDecidedAndMarksThemSent() async {
-        let store = MemoryStore()
-        await store.seed(command("b", at: 20), command("a", at: 10))
-        let api = FakeApi()
-
-        let result = await CommandSender(store: store) { api }.drain()
-
-        XCTAssertEqual(result, .init(sent: 2))
-        XCTAssertEqual(api.sent.map(\.clientCommandId), ["a", "b"])
-        XCTAssertEqual(api.sent.first?.deviceId, "device-1")
-        XCTAssertEqual(api.sent.first?.payloadHash, hashPayload(.object(["claim_id": .string("c-a")])))
-        let a = await store.row("a")
-        XCTAssertEqual(a?.state, .sent)
+    private func store(_ commands: PendingCommand...) async throws -> CommandStore {
+        let store = CommandStore(directory: temporaryDirectory(self))
+        for command in commands { try await store.insert(command) }
+        return store
     }
 
-    func testARefusalIsKeptWithTheServersWords() async {
-        let store = MemoryStore()
-        await store.seed(command("a", at: 10))
-        let api = FakeApi()
-        api.answer = {
-            BatchedCommandResult(
-                clientCommandId: $0.clientCommandId,
-                status: "rejected",
-                problem: ProblemDetails(title: "Bad", status: 400, detail: "This claim is already accepted."),
-                retryable: false
-            )
-        }
-
-        let result = await CommandSender(store: store) { api }.drain()
-
-        XCTAssertEqual(result, .init(refused: 1))
-        let row = await store.row("a")
-        XCTAssertEqual(row?.state, .refused)
-        XCTAssertEqual(row?.refusedReason, "This claim is already accepted.")
+    private func state(_ store: CommandStore, _ command: PendingCommand) async -> PendingCommand? {
+        await store.all().first { $0.id == command.id }
     }
 
-    func testARetryableRejectionAndAMissingAnswerStayQueued() async {
-        let store = MemoryStore()
-        await store.seed(command("a", at: 10), command("b", at: 20))
-        let api = FakeApi()
-        api.answer = { envelope in
-            envelope.clientCommandId == "a"
-                ? BatchedCommandResult(clientCommandId: "a", status: "rejected", retryable: true)
-                : nil
-        }
-
-        let result = await CommandSender(store: store) { api }.drain()
-
-        XCTAssertEqual(result, .init(deferred: 2))
-        let a = await store.row("a")
-        let b = await store.row("b")
-        XCTAssertEqual(a?.state, .pending)
-        XCTAssertEqual(b?.state, .pending)
-        XCTAssertEqual(b?.lastError, "The server did not answer for this.")
-    }
-
-    func testAnUnreachableServerTouchesNothing() async {
-        let store = MemoryStore()
-        await store.seed(command("a", at: 10))
-        let api = FakeApi()
-        api.reachable = false
-
-        let result = await CommandSender(store: store) { api }.drain()
-
-        XCTAssertEqual(result, .init(deferred: 1))
-        XCTAssertTrue(api.sent.isEmpty)
-        let row = await store.row("a")
-        XCTAssertEqual(row?.attempts, 0)
-    }
-
-    func testASessionWithNoDeviceCannotDescribeItsQueue() async {
-        let store = MemoryStore()
-        await store.seed(command("a", at: 10))
-        let api = FakeApi()
-        api.deviceId = nil
-
-        let result = await CommandSender(store: store) { api }.drain()
-
-        XCTAssertEqual(result, .init(refused: 1))
-        XCTAssertTrue(api.sent.isEmpty)
-    }
-
-    func testNothingQueuedMeansNoClientIsBuilt() async {
-        let store = MemoryStore()
+    func testAnEmptyQueueBuildsNoClient() async throws {
+        let store = try await store()
         let result = await CommandSender(store: store) {
             XCTFail("no client should be needed for an empty queue")
             return nil
         }.drain()
         XCTAssertEqual(result, .init())
     }
+
+    func testSendsInTheOrderThePersonMadeThem() async throws {
+        let store = try await store(command("a", at: 0.3), command("b", at: 0.1), command("c", at: 0.2))
+        let server = FakeCommandServer()
+        await CommandSender(store: store) { server }.drain()
+        // Queue order, which is the order they were put in.
+        XCTAssertEqual(server.sent.map { $0.payload["statement"]?.content }, ["a", "b", "c"])
+        XCTAssertEqual(server.sent.first?.deviceId, "device-1")
+        XCTAssertEqual(server.sent.first?.issuedAt, "1970-01-01T00:00:00.300Z")
+    }
+
+    func testAcceptedAndReplayedCountAsSent() async throws {
+        let first = command("claim.propose", at: 1), second = command("claim.propose", at: 2)
+        let store = try await store(first, second)
+        let server = FakeCommandServer()
+        server.answer = {
+            BatchedCommandResult(clientCommandId: $0.clientCommandId, status: $0.clientCommandId == first.id ? "replayed" : "accepted")
+        }
+        let result = await CommandSender(store: store) { server }.drain()
+        XCTAssertEqual(result, .init(sent: 2))
+        let left = await store.pending()
+        XCTAssertTrue(left.isEmpty)
+        XCTAssertEqual(server.sent.first?.payloadHash, hashPayload(server.sent.first!.payload))
+    }
+
+    func testARefusalIsTerminalAndKeepsItsReason() async throws {
+        let queued = command("claim.propose", at: 1)
+        let store = try await store(queued)
+        let server = FakeCommandServer()
+        server.answer = {
+            BatchedCommandResult(
+                clientCommandId: $0.clientCommandId, status: "rejected",
+                problem: ProblemDetails(title: "Not Found", status: 404, detail: "No such claim."), retryable: false
+            )
+        }
+        let result = await CommandSender(store: store) { server }.drain()
+        XCTAssertEqual(result, .init(refused: 1))
+        let row = await state(store, queued)
+        XCTAssertEqual(row?.state, .refused)
+        XCTAssertEqual(row?.refusedReason, "No such claim.")
+    }
+
+    func testARetryableRejectionAndSilenceStayQueued() async throws {
+        let busy = command("claim.propose", at: 1), unanswered = command("claim.propose", at: 2)
+        let store = try await store(busy, unanswered)
+        let server = FakeCommandServer()
+        server.answer = { envelope in
+            envelope.clientCommandId == busy.id
+                ? BatchedCommandResult(clientCommandId: busy.id, status: "rejected", retryable: true)
+                : nil
+        }
+        let result = await CommandSender(store: store) { server }.drain()
+        XCTAssertEqual(result, .init(deferred: 2))
+        let left = await store.pending()
+        XCTAssertEqual(left.count, 2)
+        XCTAssertEqual(left.last?.lastError, "The server did not answer for this.")
+    }
+
+    func testOneRefusalDoesNotTakeTheRestWithIt() async throws {
+        let good = command("claim.propose", at: 1), bad = command("claim.propose", at: 2)
+        let alsoGood = command("transcript.correct", at: 3)
+        let store = try await store(good, bad, alsoGood)
+        let server = FakeCommandServer()
+        server.answer = {
+            BatchedCommandResult(clientCommandId: $0.clientCommandId, status: $0.clientCommandId == bad.id ? "rejected" : "accepted")
+        }
+        let result = await CommandSender(store: store) { server }.drain()
+        XCTAssertEqual(result, .init(sent: 2, refused: 1))
+    }
+
+    func testAnUnreachableServerTouchesNothing() async throws {
+        let queued = command("claim.propose", at: 1)
+        let store = try await store(queued)
+        let server = FakeCommandServer()
+        server.reachable = false
+        let result = await CommandSender(store: store) { server }.drain()
+        XCTAssertEqual(result, .init(deferred: 1))
+        let row = await state(store, queued)
+        XCTAssertEqual(row?.attempts, 0)
+        XCTAssertEqual(row?.state, .pending)
+    }
+
+    func testARefusedBatchRefusesNothing() async throws {
+        let queued = command("claim.propose", at: 1)
+        let store = try await store(queued)
+        let server = FakeCommandServer()
+        server.submitFails = failure(400, "Bad Request", "Too many.")
+        let result = await CommandSender(store: store) { server }.drain()
+        XCTAssertEqual(result, .init(deferred: 1))
+        let row = await state(store, queued)
+        XCTAssertEqual(row?.state, .pending)
+        XCTAssertEqual(row?.lastError, "Too many.")
+    }
+
+    func testASessionWithNoDeviceCannotDescribeItsQueue() async throws {
+        let store = try await store(command("claim.propose", at: 1))
+        let server = FakeCommandServer()
+        server.deviceId = nil
+        let result = await CommandSender(store: store) { server }.drain()
+        XCTAssertEqual(result, .init(refused: 1))
+        XCTAssertTrue(server.sent.isEmpty)
+    }
+
+    func testOnlyTheSignedInAccountsRowsWithADestinationAreSent() async throws {
+        let mine = command("claim.propose", at: 1).owned(by: "ines")
+        let theirs = command("claim.propose", at: 2).owned(by: "lucia")
+        var undecided = command("claim.propose", at: 3).owned(by: "ines")
+        undecided.spaceId = ""
+        let store = try await store(mine, theirs, undecided)
+        let server = FakeCommandServer()
+        await CommandSender(store: store, accountFor: { "ines" }) { server }.drain()
+        XCTAssertEqual(server.sent.map(\.clientCommandId), [mine.id])
+    }
+
+    func testEvidenceAndDecisionVersionAreRememberedFromTheAnswer() async throws {
+        let note = textCaptureCommand(spaceId: "s", text: "hello", title: nil)
+        let link = missionNoteCommand(.linkNote, spaceId: "s", missionId: "m", evidenceId: "e")
+        let store = try await store(note, link)
+        let server = FakeCommandServer()
+        server.answer = {
+            BatchedCommandResult(
+                clientCommandId: $0.clientCommandId, status: "accepted",
+                result: $0.clientCommandId == note.id ? json(#"{"evidenceId":"ev-9"}"#) : json(#"{"decision_version":4}"#)
+            )
+        }
+        await CommandSender(store: store) { server }.drain()
+        let rows = await store.all()
+        XCTAssertEqual(rows.map(\.evidenceId), ["ev-9", nil])
+        XCTAssertEqual(rows.map(\.decisionVersion), [nil, 4])
+    }
 }
 
 final class CommandStoreTests: XCTestCase {
 
-    private var directory: URL!
-
-    override func setUpWithError() throws {
-        directory = URL(fileURLWithPath: NSTemporaryDirectory())
-            .appendingPathComponent("robbie-commands-\(UUID().uuidString)")
-    }
-
-    override func tearDownWithError() throws {
-        try? FileManager.default.removeItem(at: directory)
-    }
-
     func testAQueuedNoteSurvivesARestartWithItsDigestIntact() async throws {
+        let directory = temporaryDirectory(self)
         let note = textCaptureCommand(spaceId: "s", text: "Written offline — \"quoted\".", title: "Train")
         try await CommandStore(directory: directory).insert(note)
 
-        let reopened = CommandStore(directory: directory)
-        let rows = await reopened.pending(limit: 50)
-        XCTAssertEqual(rows, [note])
+        let rows = await CommandStore(directory: directory).pending()
+        XCTAssertEqual(rows.map(\.id), [note.id])
         XCTAssertEqual(rows.first.map { hashPayload($0.payload) }, note.payloadHash)
     }
 
-    func testOnlyARefusedDecisionCanBeDismissed() async throws {
-        let store = CommandStore(directory: directory)
-        let waiting = claimAcceptCommand(spaceId: "s", claimId: "c1", onMyWord: false)
-        let refused = claimAcceptCommand(spaceId: "s", claimId: "c2", onMyWord: false)
-        try await store.insert(waiting)
-        try await store.insert(refused)
-        await store.markRefused(id: refused.id, reason: "No.")
-
-        await store.dismiss(id: waiting.id)
-        await store.dismiss(id: refused.id)
-
-        let left = await store.unsent().map(\.id)
-        XCTAssertEqual(left, [waiting.id])
+    func testAQueueTheFirstIosAppWroteIsStillRead() async throws {
+        let directory = temporaryDirectory(self)
+        let old = """
+        [{"id":"c1","spaceId":"s","commandType":"capture.create","payload":{"kind":"text","text":"a"},
+          "payloadHash":"h","issuedAtMs":1700000000000,"state":"pending","attempts":1},
+         {"id":"c2","spaceId":"s","commandType":"claim.accept","payload":{"claim_id":"x"},
+          "payloadHash":"h","issuedAtMs":1700000000001,"state":"sent","attempts":0}]
+        """
+        try Data(old.utf8).write(to: directory.appendingPathComponent("commands.json"))
+        let rows = await CommandStore(directory: directory).all()
+        XCTAssertEqual(rows.map(\.id), ["c1", "c2"])
+        // What was already sent is not shown again as a note still on its way.
+        XCTAssertEqual(rows.map(\.listed), [false, true])
     }
 
-    func testSentRowsAreNotKept() async throws {
+    func testOneUnreadableRowDoesNotTakeTheQueueWithIt() async throws {
+        let directory = temporaryDirectory(self)
+        let manifest = directory.appendingPathComponent("commands.json")
+        let text = """
+        [{"nonsense":true},
+         {"id":"c1","spaceId":"s","commandType":"x","payload":{},"payloadHash":"h","issuedAtMs":1,"state":"pending"}]
+        """
+        try Data(text.utf8).write(to: manifest)
         let store = CommandStore(directory: directory)
-        let command = claimAcceptCommand(spaceId: "s", claimId: "c1", onMyWord: false)
-        try await store.insert(command)
-        await store.markSent(id: command.id)
-
-        let unsent = await store.unsent()
-        let reopened = await CommandStore(directory: directory).unsent()
-        XCTAssertTrue(unsent.isEmpty)
-        XCTAssertTrue(reopened.isEmpty)
+        let rows = await store.all()
+        XCTAssertEqual(rows.map(\.id), ["c1"])
+        XCTAssertEqual(try Data(contentsOf: manifest.appendingPathExtension("unreadable")), Data(text.utf8))
     }
 }

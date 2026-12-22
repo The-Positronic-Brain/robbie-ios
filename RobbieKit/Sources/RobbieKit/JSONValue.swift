@@ -52,6 +52,21 @@ public enum JSONValue: Codable, Sendable, Equatable {
         return nil
     }
 
+    /// A string's text, or a number or boolean as written: Kotlin's `JsonPrimitive.content`.
+    public var content: String? {
+        switch self {
+        case .string(let value): return value
+        case .number(let value): return canonicalNumber(value)
+        case .bool(let value): return value ? "true" : "false"
+        case .null, .array, .object: return nil
+        }
+    }
+
+    public var arrayValue: [JSONValue]? {
+        if case .array(let items) = self { return items }
+        return nil
+    }
+
     public subscript(key: String) -> JSONValue? {
         if case .object(let members) = self { return members[key] }
         return nil

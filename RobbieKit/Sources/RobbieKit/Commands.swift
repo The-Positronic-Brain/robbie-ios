@@ -1,12 +1,8 @@
 import Foundation
 
 /**
- Decisions made while there was no signal (spec §17.1 `pending_outbox`, §17.3).
-
- The sibling of `OutboxNote`, and the same port of Android's `PendingCommand`. A row is a §10.4
- command envelope waiting for `POST /v1/client-commands/batch`, written before any network call
- is attempted: a review done on a train, or a note typed in a basement, is kept on the phone
- first and sent later, in the order the person did it.
+ Decisions made while there was no signal (spec §17.1 `pending_outbox`, §17.3). A row is a §10.4
+ command envelope waiting for `POST /v1/client-commands/batch`, written before any network call.
  */
 public struct PendingCommand: Codable, Sendable, Identifiable, Equatable {
 
@@ -18,22 +14,35 @@ public struct PendingCommand: Codable, Sendable, Identifiable, Equatable {
     }
 
     /// The idempotency key (§10.4), generated here and never regenerated.
-    public let id: String
-    public let spaceId: String
-    public let commandType: String
+    public var id: String
+    public var spaceId: String
+    public var commandType: String
     /// Exactly what will be sent; hashed once, on the way in.
-    public let payload: JSONValue
-    public let payloadHash: String
-    /// When the person did it, not when the phone managed to say so. Whole milliseconds, as
-    /// Android keeps it: a `Date` written as ISO-8601 loses its fraction, and a row read back
-    /// would no longer equal the one written.
-    public let issuedAtMs: Int64
-    public var issuedAt: Date { Date(timeIntervalSince1970: Double(issuedAtMs) / 1000) }
+    public var payload: JSONValue
+    public var payloadHash: String
+    /// When the person did it.
+    public var issuedAtMs: Int64
     public var state: State
     public var attempts: Int
     public var lastError: String?
     /// What the server said when it refused: something a person should see.
     public var refusedReason: String?
+    /// The revision of the thing this acts on that the person saw.
+    public var expectedVersion: Int?
+    /// For `mission.create`: the state to move to once the server has given it an id.
+    public var followUpState: String?
+    /// Whose it is. Nil only for rows written before accounts were recorded.
+    public var accountId: String?
+    /// For a typed note: the server has listed it.
+    public var listed: Bool
+    /// The evidence the server made of it.
+    public var evidenceId: String?
+    /// Where it stands in the queue; given on insert.
+    public var queueOrder: Int64
+    /// For a note's link or unlink: the server's `decision_version` once applied.
+    public var decisionVersion: Int?
+    /// The words the decision was about, to name it by if refused. Never sent.
+    public var subject: String?
 
     public init(
         id: String = UUID().uuidString.lowercased(),
@@ -44,151 +53,141 @@ public struct PendingCommand: Codable, Sendable, Identifiable, Equatable {
         state: State = .pending,
         attempts: Int = 0,
         lastError: String? = nil,
-        refusedReason: String? = nil
+        refusedReason: String? = nil,
+        expectedVersion: Int? = nil,
+        followUpState: String? = nil,
+        accountId: String? = nil,
+        listed: Bool = false,
+        evidenceId: String? = nil,
+        queueOrder: Int64 = 0,
+        decisionVersion: Int? = nil,
+        subject: String? = nil
     ) {
         self.id = id
         self.spaceId = spaceId
         self.commandType = commandType
         self.payload = payload
         self.payloadHash = hashPayload(payload)
-        self.issuedAtMs = Int64((issuedAt.timeIntervalSince1970 * 1000).rounded())
+        self.issuedAtMs = epochMillis(issuedAt)
         self.state = state
         self.attempts = attempts
         self.lastError = lastError
         self.refusedReason = refusedReason
+        self.expectedVersion = expectedVersion
+        self.followUpState = followUpState
+        self.accountId = accountId
+        self.listed = listed
+        self.evidenceId = evidenceId
+        self.queueOrder = queueOrder
+        self.decisionVersion = decisionVersion
+        self.subject = subject
     }
 
-    /// The claim a queued `claim.accept` or `claim.retract` decides, or nil for anything else.
-    /// Lets the review screen show "waiting to send" instead of the buttons.
+    /// A copy owned by `accountId`.
+    public func owned(by accountId: String?) -> PendingCommand {
+        var copy = self
+        copy.accountId = accountId
+        return copy
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(String.self, forKey: .id)
+        spaceId = try values.decode(String.self, forKey: .spaceId)
+        commandType = try values.decode(String.self, forKey: .commandType)
+        payload = try values.decode(JSONValue.self, forKey: .payload)
+        payloadHash = try values.decode(String.self, forKey: .payloadHash)
+        issuedAtMs = try values.decode(Int64.self, forKey: .issuedAtMs)
+        state = try values.decode(State.self, forKey: .state)
+        attempts = try values.decodeIfPresent(Int.self, forKey: .attempts) ?? 0
+        lastError = try values.decodeIfPresent(String.self, forKey: .lastError)
+        refusedReason = try values.decodeIfPresent(String.self, forKey: .refusedReason)
+        expectedVersion = try values.decodeIfPresent(Int.self, forKey: .expectedVersion)
+        followUpState = try values.decodeIfPresent(String.self, forKey: .followUpState)
+        accountId = try values.decodeIfPresent(String.self, forKey: .accountId)
+        listed = try values.decodeIfPresent(Bool.self, forKey: .listed) ?? (state == .sent)
+        evidenceId = try values.decodeIfPresent(String.self, forKey: .evidenceId)
+        queueOrder = try values.decodeIfPresent(Int64.self, forKey: .queueOrder) ?? 0
+        decisionVersion = try values.decodeIfPresent(Int.self, forKey: .decisionVersion)
+        subject = try values.decodeIfPresent(String.self, forKey: .subject)
+    }
+
+    /// The claim a queued accept or retract decides, or nil for any other command.
     public var decidedClaimId: String? {
         guard commandType == "claim.accept" || commandType == "claim.retract" else { return nil }
-        return payload["claim_id"]?.stringValue
+        return payload["claim_id"]?.content
+    }
+
+    /// The accepted claim a queued `claim.accept` replaces, or nil.
+    public var replacedClaimId: String? {
+        commandType == "claim.accept" ? payload["replaces_claim_id"]?.content : nil
+    }
+
+    /// The open loop a queued answer or dismissal acts on, or nil for any other command.
+    public var decidedOpenLoopId: String? {
+        guard commandType == "open_loop.answer" || commandType == "open_loop.dismiss_answer" else { return nil }
+        return payload["open_loop_id"]?.content
     }
 }
 
-// MARK: - The payloads this app can queue
-
-/**
- `claim.accept` (§3.4, §11.3) — a person deciding that a claim holds.
-
- `onMyWord` is the explicit user assertion; it is sent only when true, because absent and false
- mean the same to the server and absent cannot be mistaken for an assertion. Accepting a claim
- that is in doubt is how a person says it still holds (ADR 0012).
- */
-public func claimAcceptCommand(spaceId: String, claimId: String, onMyWord: Bool) -> PendingCommand {
-    var payload: [String: JSONValue] = ["claim_id": .string(claimId)]
-    if onMyWord { payload["user_assertion"] = .bool(true) }
-    return PendingCommand(spaceId: spaceId, commandType: "claim.accept", payload: .object(payload))
+/// The order commands were queued in; the time only separates rows that never were.
+public func inQueueOrder(_ a: PendingCommand, _ b: PendingCommand) -> Bool {
+    (a.queueOrder, a.issuedAtMs) < (b.queueOrder, b.issuedAtMs)
 }
 
-/// `claim.retract` (§19.5, ADR 0012). The server requires the reason; a later reader sees it.
-public func claimRetractCommand(spaceId: String, claimId: String, reason: String) -> PendingCommand {
-    PendingCommand(
-        spaceId: spaceId,
-        commandType: "claim.retract",
-        payload: .object([
-            "claim_id": .string(claimId),
-            "reason": .string(reason.trimmingCharacters(in: .whitespacesAndNewlines)),
-        ])
-    )
-}
+// MARK: - Store
 
-/**
- `capture.create` (§11.2, §17.3) — a note typed on the phone.
-
- Declared as Markdown (core issue #2): headings and code blocks are understood, and prose reads
- the same either way. No `source_type`: what the person types is theirs (ADR 0024).
- */
-public func textCaptureCommand(spaceId: String, text: String, title: String?) -> PendingCommand {
-    var payload: [String: JSONValue] = [
-        "kind": .string("text"),
-        "text": .string(text.trimmingCharacters(in: .whitespacesAndNewlines)),
-        "media_type": .string("text/markdown"),
-    ]
-    if let title = title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
-        payload["title"] = .string(title)
-    }
-    return PendingCommand(spaceId: spaceId, commandType: "capture.create", payload: .object(payload))
-}
-
-// MARK: - Storage
-
-/// What the sender is allowed to do to the queue.
-public protocol CommandStoring: Sendable {
-    /// What to send next, oldest first, at most `limit`.
-    func pending(limit: Int) async -> [PendingCommand]
-    func markSent(id: String) async
-    func markRefused(id: String, reason: String) async
-    func markDeferred(id: String, error: String) async
-}
-
-/**
- The queue on disk: one JSON manifest, rewritten atomically, the same design as `OutboxStore`
- and for the same reasons. It holds what a person decided since the phone last had signal.
- */
-public actor CommandStore: CommandStoring {
+/// The decisions queue on disk, sent rows included. Android's `CommandDao`.
+public actor CommandStore {
 
     private let manifest: URL
     private var commands: [PendingCommand]
-    private var observers: [UUID: @Sendable ([PendingCommand]) -> Void] = [:]
+    private var watchers = Watchers<[PendingCommand]>()
 
     public init(directory: URL) {
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        StoreFile.prepare(directory)
         self.manifest = directory.appendingPathComponent("commands.json")
-        self.commands = CommandStore.load(from: manifest)
+        self.commands = StoreFile.readRows(PendingCommand.self, from: manifest)
     }
 
-    /// Every row not yet sent (pending and refused), oldest first: what the interface lists.
-    public func unsent() -> [PendingCommand] {
-        commands.filter { $0.state != .sent }.sorted { $0.issuedAtMs < $1.issuedAtMs }
+    /// Every row, in queue order.
+    public func all() -> [PendingCommand] { commands.sorted(by: inQueueOrder) }
+
+    /// Not yet sent, in the order the person did them.
+    public func pending(limit: Int = .max) -> [PendingCommand] {
+        Array(all().filter { $0.state == .pending }.prefix(limit))
     }
 
-    public func pending(limit: Int) -> [PendingCommand] {
-        Array(commands.filter { $0.state == .pending }.sorted { $0.issuedAtMs < $1.issuedAtMs }.prefix(limit))
+    public func changes() -> AsyncStream<[PendingCommand]> {
+        watchers.stream(all()) { [weak self] token in Task { await self?.unwatch(token) } }
     }
+
+    private func unwatch(_ token: UUID) { watchers.remove(token) }
 
     public func refusedReason(id: String) -> String? {
         commands.first { $0.id == id }?.refusedReason
     }
 
-    public func observe(_ handler: @escaping @Sendable ([PendingCommand]) -> Void) -> UUID {
-        let token = UUID()
-        observers[token] = handler
-        handler(unsent())
-        return token
-    }
-
-    public func stopObserving(_ token: UUID) {
-        observers.removeValue(forKey: token)
-    }
-
-    /// Returns only once the row is on disk: a screen may close itself after this, not before.
+    /// Puts `command` at the end of the queue; returns only once it is on disk.
     public func insert(_ command: PendingCommand) throws {
-        commands.append(command)
+        var row = command
+        row.queueOrder = (commands.map(\.queueOrder).max() ?? 0) + 1
+        commands.append(row)
         do {
             try save()
         } catch {
-            commands.removeAll { $0.id == command.id }
+            commands.removeAll { $0.id == row.id }
             throw error
         }
     }
 
-    /// Forget a refused decision once the person has read why. Pending ones are not offered.
-    public func dismiss(id: String) {
-        guard commands.contains(where: { $0.id == id && $0.state == .refused }) else { return }
-        commands.removeAll { $0.id == id }
-        try? save()
+    /// For ids derived from another command's, so writing one twice is harmless.
+    public func insertIfAbsent(_ command: PendingCommand) throws {
+        if commands.contains(where: { $0.id == command.id }) { return }
+        try insert(command)
     }
 
-    public func markSent(id: String) {
-        update(id) {
-            $0.state = .sent
-            $0.lastError = nil
-        }
-        // Sent rows are history the server now holds; keeping them would grow the file forever.
-        commands.removeAll { $0.state == .sent }
-        try? save()
-    }
+    public func markSent(id: String) { update(id) { $0.state = .sent; $0.lastError = nil } }
 
     public func markRefused(id: String, reason: String) {
         update(id) {
@@ -199,10 +198,18 @@ public actor CommandStore: CommandStoring {
     }
 
     public func markDeferred(id: String, error: String) {
-        update(id) {
-            $0.attempts += 1
-            $0.lastError = error
-        }
+        update(id) { $0.attempts += 1; $0.lastError = error }
+    }
+
+    public func setEvidence(id: String, evidenceId: String) { update(id) { $0.evidenceId = evidenceId } }
+    public func setDecisionVersion(id: String, version: Int) { update(id) { $0.decisionVersion = version } }
+    public func setListed(id: String) { update(id) { $0.listed = true } }
+    public func claim(id: String, accountId: String) { update(id) { $0.accountId = accountId } }
+    public func setSpace(id: String, spaceId: String) { update(id) { $0.spaceId = spaceId } }
+
+    public func delete(id: String) {
+        commands.removeAll { $0.id == id }
+        try? save()
     }
 
     private func update(_ id: String, _ change: (inout PendingCommand) -> Void) {
@@ -212,146 +219,81 @@ public actor CommandStore: CommandStoring {
     }
 
     private func save() throws {
-        let data = try CommandStore.encoder.encode(commands)
-        try data.write(to: manifest, options: .atomic)
-        let snapshot = unsent()
-        for observer in observers.values { observer(snapshot) }
+        defer { watchers.send(all()) }
+        try StoreFile.write(JSONEncoder().encode(commands), to: manifest)
     }
-
-    private nonisolated static func load(from manifest: URL) -> [PendingCommand] {
-        guard let data = try? Data(contentsOf: manifest) else { return [] }
-        return (try? decoder.decode([PendingCommand].self, from: data)) ?? []
-    }
-
-    private static let encoder: JSONEncoder = {
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        return encoder
-    }()
-
-    private static let decoder: JSONDecoder = {
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        return decoder
-    }()
 }
 
-// MARK: - Sending
+// MARK: - The payloads this app can queue
 
-/// The two calls draining the queue needs. `BrainClient` implements it; tests supply a fake.
-public protocol CommandApi: Sendable {
-    func me() async throws -> MeResponse
-    func submitClientCommands(_ commands: [CommandEnvelope]) async throws -> ClientCommandBatchResult
+/// `transcript.correct` (§3.9): the lines a person changed, and nothing else.
+public func transcriptCorrectionCommand(spaceId: String, evidenceId: String, patches: [TranscriptPatch]) -> PendingCommand {
+    let segments = patches.map { patch -> JSONValue in
+        var members: [String: JSONValue] = ["id": .string(patch.id)]
+        // Absent, not null: an omitted field is left alone.
+        if let content = patch.content { members["content"] = .string(content) }
+        if let speaker = patch.speaker { members["speaker"] = .string(speaker) }
+        return .object(members)
+    }
+    return PendingCommand(
+        spaceId: spaceId,
+        commandType: "transcript.correct",
+        payload: .object(["evidence_id": .string(evidenceId), "segments": .array(segments)])
+    )
+}
+
+/// `claim.propose` (§3.4, §11.3): a line of a transcript, offered as a claim.
+public func claimProposalCommand(
+    spaceId: String, statement: String, claimType: String, missionId: String?,
+    evidenceId: String, segmentId: String, excerpt: String
+) -> PendingCommand {
+    var payload: [String: JSONValue] = [
+        "statement": .string(statement.trimmed),
+        "claim_type": .string(claimType),
+        "support": .array([.object([
+            "evidence_id": .string(evidenceId),
+            "segment_id": .string(segmentId),
+            "excerpt": .string(excerpt),
+        ])]),
+    ]
+    if let missionId { payload["mission_id"] = .string(missionId) }
+    return PendingCommand(spaceId: spaceId, commandType: "claim.propose", payload: .object(payload))
 }
 
 /**
- Draining queued decisions (spec §17.3), the port of Android's `CommandSender`.
-
- - a refusal (`retryable: false`) is the server's considered answer: the command is marked
-   refused and the reason kept for a person to see;
- - anything else leaves it queued;
- - a lost response costs nothing, because the id never changes and the server recognises the
-   retry as the same command (§10.4).
+ `claim.accept` (§3.4, §11.3). `onMyWord` is the explicit user assertion, sent only when true.
+ `seenVersion` is the version the person was shown. See `ReviewClaim.acceptCommand`.
  */
-public struct CommandSender: Sendable {
+public func claimAcceptCommand(
+    spaceId: String, claimId: String, onMyWord: Bool, seenVersion: Int? = nil,
+    replacesClaimId: String? = nil, statement: String? = nil
+) -> PendingCommand {
+    var payload: [String: JSONValue] = ["claim_id": .string(claimId)]
+    if onMyWord { payload["user_assertion"] = .bool(true) }
+    if let replacesClaimId { payload["replaces_claim_id"] = .string(replacesClaimId) }
+    return PendingCommand(
+        spaceId: spaceId, commandType: "claim.accept", payload: .object(payload),
+        expectedVersion: seenVersion, subject: statement
+    )
+}
 
-    public struct Result: Equatable, Sendable {
-        public var sent = 0
-        public var refused = 0
-        public var deferred = 0
+/// `claim.retract` (§19.5, ADR 0012). The server requires the reason.
+public func claimRetractCommand(spaceId: String, claimId: String, reason: String) -> PendingCommand {
+    PendingCommand(
+        spaceId: spaceId,
+        commandType: "claim.retract",
+        payload: .object(["claim_id": .string(claimId), "reason": .string(reason.trimmed)])
+    )
+}
 
-        public init(sent: Int = 0, refused: Int = 0, deferred: Int = 0) {
-            self.sent = sent
-            self.refused = refused
-            self.deferred = deferred
-        }
-    }
-
-    /// The server accepts 100; fifty keeps a weak connection from dropping one huge request.
-    public static let batchLimit = 50
-
-    private let store: CommandStoring
-    private let clientFor: @Sendable () async -> CommandApi?
-
-    public init(store: CommandStoring, clientFor: @escaping @Sendable () async -> CommandApi?) {
-        self.store = store
-        self.clientFor = clientFor
-    }
-
-    public func drain() async -> Result {
-        let queued = await store.pending(limit: CommandSender.batchLimit)
-        if queued.isEmpty { return Result() }
-        guard let client = await clientFor() else { return Result() }
-
-        // Asked rather than stored, which also makes this the connectivity check: if the server
-        // cannot be reached, nothing is marked and the queue is untouched.
-        let deviceId: String
-        do {
-            guard let id = try await client.me().deviceId else {
-                for command in queued {
-                    await store.markRefused(id: command.id, reason: "This session has no device identity (spec §7.5).")
-                }
-                return Result(refused: queued.count)
-            }
-            deviceId = id
-        } catch {
-            return Result(deferred: queued.count)
-        }
-
-        let envelopes = queued.map { command in
-            CommandEnvelope(
-                clientCommandId: command.id,
-                deviceId: deviceId,
-                issuedAt: CommandSender.timestamp.string(from: command.issuedAt),
-                spaceId: command.spaceId,
-                commandType: command.commandType,
-                payloadHash: command.payloadHash,
-                payload: command.payload
-            )
-        }
-
-        let response: ClientCommandBatchResult
-        do {
-            response = try await client.submitClientCommands(envelopes)
-        } catch let error as BrainError {
-            // The batch itself was refused: nothing in it was applied, so nothing is refused.
-            if !error.isRetryable {
-                for command in queued {
-                    await store.markDeferred(id: command.id, error: error.errorDescription ?? "Refused.")
-                }
-            }
-            return Result(deferred: queued.count)
-        } catch {
-            return Result(deferred: queued.count)
-        }
-
-        var result = Result()
-        let byId = Dictionary(response.results.map { ($0.clientCommandId, $0) }, uniquingKeysWith: { a, _ in a })
-        for command in queued {
-            guard let answer = byId[command.id] else {
-                // Absent is not refused. The idempotency key makes sending it again free.
-                result.deferred += 1
-                await store.markDeferred(id: command.id, error: "The server did not answer for this.")
-                continue
-            }
-            let reason = answer.problem?.detail ?? answer.problem?.title
-            if answer.status != "rejected" {
-                result.sent += 1
-                await store.markSent(id: command.id)
-            } else if answer.retryable {
-                result.deferred += 1
-                await store.markDeferred(id: command.id, error: reason ?? "Not applied yet.")
-            } else {
-                result.refused += 1
-                await store.markRefused(id: command.id, reason: reason ?? "The server refused this.")
-            }
-        }
-        return result
-    }
-
-    private static let timestamp: ISO8601DateFormatter = {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return formatter
-    }()
+/// `capture.create` (§11.2, §17.3): a note typed on the phone, declared as Markdown.
+public func textCaptureCommand(spaceId: String, text: String, title: String?, missionId: String? = nil) -> PendingCommand {
+    var payload: [String: JSONValue] = [
+        "kind": .string("text"),
+        "text": .string(text.trimmed),
+        "media_type": .string("text/markdown"),
+    ]
+    if let title = title?.trimmed, !title.isEmpty { payload["title"] = .string(title) }
+    if let missionId { payload["mission_id"] = .string(missionId) }
+    return PendingCommand(spaceId: spaceId, commandType: "capture.create", payload: .object(payload))
 }

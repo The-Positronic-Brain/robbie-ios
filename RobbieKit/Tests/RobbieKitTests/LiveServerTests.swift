@@ -35,7 +35,7 @@ final class LiveServerTests: XCTestCase {
         let result = await CommandSender(store: store) { client }.drain()
 
         XCTAssertEqual(result, .init(sent: 1))
-        let left = await store.unsent()
+        let left = await store.pending()
         XCTAssertTrue(left.isEmpty)
     }
 

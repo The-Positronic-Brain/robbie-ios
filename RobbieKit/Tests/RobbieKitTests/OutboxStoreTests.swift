@@ -26,7 +26,7 @@ final class OutboxStoreTests: XCTestCase {
             durationMs: 5_000,
             spaceId: "space-1",
             title: "a note",
-            recordedAt: recordedAt
+            recordedAtEpochMs: epochMillis(recordedAt)
         )
     }
 
@@ -38,7 +38,7 @@ final class OutboxStoreTests: XCTestCase {
      */
     func testAQueuedNoteSurvivesARelaunch() async throws {
         let first = OutboxStore(directory: directory)
-        await first.insert(note())
+        try await first.insert(note())
         await first.markSession(id: "n1", uploadId: "up-1")
 
         let second = OutboxStore(directory: directory)
@@ -59,7 +59,7 @@ final class OutboxStoreTests: XCTestCase {
      */
     func testARecordingIsFoundAfterTheContainerMoves() async throws {
         let store = OutboxStore(directory: directory)
-        await store.insert(note())
+        try await store.insert(note())
 
         let moved = directory.deletingLastPathComponent()
             .appendingPathComponent("moved-\(UUID().uuidString)")
@@ -70,29 +70,27 @@ final class OutboxStoreTests: XCTestCase {
         let queued = await reopened.pending()
         let restored = try XCTUnwrap(queued.first)
 
-        let resolved = await reopened.fileURL(for: restored)
+        let resolved = reopened.fileURL(for: restored)
         XCTAssertEqual(resolved, moved.appendingPathComponent("n1.m4a"))
     }
 
     /// A sent note stops being work to do, but stays visible until the server's list catches up.
     func testASentNoteLeavesThePendingQueueButNotTheList() async throws {
         let store = OutboxStore(directory: directory)
-        await store.insert(note())
+        try await store.insert(note())
         await store.markSent(id: "n1", evidenceId: "ev-1")
 
         let pending = await store.pending()
         let all = await store.all()
-        let queued = await store.queuedCount()
         XCTAssertTrue(pending.isEmpty)
         XCTAssertEqual(all.count, 1)
-        XCTAssertEqual(queued, 0)
     }
 
     /// Newest first, because that is the note someone just recorded and is looking for.
     func testTheListIsNewestFirstAndTheQueueIsOldestFirst() async throws {
         let store = OutboxStore(directory: directory)
-        await store.insert(note(id: "old", recordedAt: Date(timeIntervalSince1970: 1_000)))
-        await store.insert(note(id: "new", recordedAt: Date(timeIntervalSince1970: 2_000)))
+        try await store.insert(note(id: "old", recordedAt: Date(timeIntervalSince1970: 1_000)))
+        try await store.insert(note(id: "new", recordedAt: Date(timeIntervalSince1970: 2_000)))
 
         let listed = await store.all().map(\.id)
         let queue = await store.pending().map(\.id)
@@ -111,13 +109,35 @@ final class OutboxStoreTests: XCTestCase {
         XCTAssertTrue(all.isEmpty)
     }
 
+    /// The first iOS app wrote `recordedAt` as text and had no owners: its unsent recordings
+    /// must survive the update.
+    func testTheFirstIosAppsManifestIsStillRead() async throws {
+        let old = """
+        [{"id":"n1","fileName":"n1.m4a","mediaType":"audio/mp4","byteSize":10,"contentHash":"h",
+          "durationMs":5000,"spaceId":"space-1","diarize":false,"recordedAt":"2026-01-02T03:04:05Z",
+          "sentBytes":0,"state":"pending","attempts":2},
+         {"id":"n2","fileName":"n2.m4a","mediaType":"audio/mp4","byteSize":10,"contentHash":"h",
+          "durationMs":5000,"spaceId":"space-1","diarize":true,"recordedAt":"2026-01-01T03:04:05Z",
+          "sentBytes":10,"state":"sent","attempts":0,"evidenceId":"ev"}]
+        """
+        try Data(old.utf8).write(to: directory.appendingPathComponent("outbox.json"))
+
+        let rows = await OutboxStore(directory: directory).all()
+
+        XCTAssertEqual(rows.map(\.id), ["n1", "n2"])
+        XCTAssertEqual(rows.first?.recordedAtEpochMs, epochMillis(of: "2026-01-02T03:04:05Z"))
+        XCTAssertEqual(rows.first?.state, .pending)
+        XCTAssertNil(rows.first?.accountId)
+        XCTAssertEqual(rows.map(\.listed), [false, true])
+    }
+
     func testDeletingANoteTakesItsRecordingWithIt() async throws {
         let store = OutboxStore(directory: directory)
         let recording = directory.appendingPathComponent("n1.m4a")
         try Data(repeating: 1, count: 10).write(to: recording)
-        await store.insert(note())
+        try await store.insert(note())
 
-        await store.delete(id: "n1")
+        await store.discard(id: "n1")
 
         let all = await store.all()
         XCTAssertTrue(all.isEmpty)
@@ -163,8 +183,9 @@ final class BrainErrorTests: XCTestCase {
      re-asking a question that has been answered.
      */
     func testTellsARefusalFromAFailureToReachTheServer() {
-        let retryable = [0, 408, 429, 500, 502, 503, 504]
-        let terminal = [400, 401, 403, 404, 409, 413, 422]
+        // 401 says who asked, not what was sent: a revoked phone must not mark recordings refused.
+        let retryable = [0, 401, 408, 429, 500, 502, 503, 504]
+        let terminal = [400, 403, 404, 409, 413, 422]
 
         for status in retryable {
             XCTAssertTrue(BrainError(ProblemDetails(status: status)).isRetryable, "\(status)")
@@ -183,7 +204,7 @@ final class BrainErrorTests: XCTestCase {
     }
 }
 
-final class ContractsTests: XCTestCase {
+final class UploadContractsTests: XCTestCase {
 
     /// Decoding what `packages/contracts` actually sends, field names included.
     func testDecodesAnUploadSessionAsTheServerWritesIt() throws {
