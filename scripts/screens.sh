@@ -23,7 +23,7 @@ ready="$(xcrun simctl get_app_container "$id" "$bundle" data)/Documents/screen-r
 SECONDS=0
 for look in light dark; do
   xcrun simctl ui "$id" appearance $look
-  for screen in pair home all-notes note written write inbox settings review known search graph missions new-mission mission questions suggestions delete-note correct-last correct-long write-long write-long-ax new-mission-typing answer cite withdraw pairing-code recording rename home-several; do
+  for screen in pair home all-notes note written write inbox settings review known search graph missions new-mission mission questions suggestions delete-note correct-last correct-long write-long write-long-ax new-mission-typing answer cite withdraw pairing-code recording rename home-several move-mission move-confirm; do
     xcrun simctl terminate "$id" "$bundle" 2>/dev/null
     rm -f "$ready"
     size=(); [ $screen = write-long-ax ] && size=(-UIPreferredContentSizeCategoryName UICTContentSizeCategoryAccessibilityXXXL)

@@ -729,7 +729,7 @@ public func refusalReason(_ commandType: String, _ problem: ProblemDetails?, ver
         switch problem?.status {
         case 409: return "The mission changed somewhere else in the meantime. Showing the latest; try again."
         case 403: return "The brain did not accept this phone as a person for that." + (detail.map { " \($0)" } ?? "")
-        case 404: return "That mission is gone, or in an organization this phone cannot see."
+        case 404: return "This mission is no longer here."
         default: break
         }
     }

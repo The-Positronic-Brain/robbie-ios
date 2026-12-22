@@ -111,7 +111,20 @@ struct AllNotesScreen: View {
                     // A recording still here has nothing to open yet.
                     onTap: local.item.kind == noteKindText ? { router.open(.note(local.rowId)) } : nil
                 )
+                rename(local)
             }
+        }
+    }
+
+    /// A recording has no screen to rename it from until it is sent.
+    @ViewBuilder private func rename(_ local: LocalNote) -> some View {
+        if let note = model.queued.first(where: { $0.id == local.rowId }), model.mayRename(note) {
+            Button("Rename") { model.askRenameRecording(note.id) }
+                .font(RobbieFont.labelLarge)
+                .buttonStyle(.borderless)
+                .frame(minHeight: 44)
+                .padding(.leading, 72)
+                .accessibilityLabel("Rename \(local.item.title ?? untitledNote)")
         }
     }
 

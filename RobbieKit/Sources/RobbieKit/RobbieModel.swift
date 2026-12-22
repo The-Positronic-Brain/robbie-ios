@@ -120,6 +120,10 @@ public final class RobbieModel {
     public private(set) var canRename = false
     /// The naming dialog that is open.
     public private(set) var renaming: Renaming?
+    /// The open mission, when this person may move it.
+    public private(set) var movableMission: String?
+    /// The move being confirmed.
+    public private(set) var moving: MissionMoving?
     public private(set) var searchDegraded: [String] = []
     public private(set) var searching = false
     public private(set) var searched = false
@@ -557,6 +561,150 @@ public final class RobbieModel {
         }
         await reloadQueues()
         refresh()
+    }
+
+    // MARK: Moving a mission
+
+    /// A server without the route, or out of reach, offers nothing.
+    public func loadMovable(_ missionId: String) {
+        let started = pairing
+        guard let client = core.client() else { return }
+        launch { [self] in
+            let can = (try? await client.missionMove(missionId))?.canMove ?? false
+            if started == pairing { movableMission = can ? missionId : nil }
+        }
+    }
+
+    public func mayMove(_ missionId: String, from spaceId: String) -> Bool {
+        movableMission == missionId && !moveTargets(spaces, from: spaceId).isEmpty
+    }
+
+    public func askMoveMission(_ missionId: String, from sourceId: String) {
+        moving = MissionMoving(missionId: missionId, sourceId: sourceId)
+    }
+
+    public func cancelMoveMission() {
+        if moving?.busy != true { moving = nil }
+    }
+
+    public func chooseMoveTarget(_ spaceId: String) {
+        guard var chosen = moving, !chosen.busy else { return }
+        let started = pairing
+        chosen.targetId = spaceId
+        chosen.preview = nil
+        chosen.problem = nil
+        moving = chosen
+        launch { [self] in
+            var answer = chosen
+            if let client = core.client() {
+                do { answer.preview = try await client.missionMove(chosen.missionId, to: spaceId) } catch {
+                    answer.problem = moveProblem(error)
+                }
+            } else {
+                answer.problem = "Connect to move this mission."
+            }
+            // Only if that choice is still the one on screen.
+            if started == pairing && moving == chosen { moving = answer }
+        }
+    }
+
+    public func confirmMoveMission() {
+        guard var asked = moving, !asked.busy, asked.preview?.canMove == true,
+              let target = spaces.first(where: { $0.id == asked.targetId }) else { return }
+        let started = pairing
+        asked.busy = true
+        asked.problem = nil
+        moving = asked
+        let missionId = asked.missionId
+        let snapshot = mission?.mission.id == missionId ? mission : nil
+        let loops = Set((snapshot?.openLoops.map(\.id) ?? [])
+            + (openQuestions ?? []).filter { $0.missionId == missionId }.map(\.loop.id))
+        launch { [self] in
+            // A take being closed no longer says which mission it is for.
+            let take = capture.state
+            if take.phase == .closing || (take.phase != .idle && take.missionId == missionId) {
+                return stayed(asked, "Stop the recording for this mission first.", started)
+            }
+            // What waits goes first, to the organization it was meant for.
+            if await held(missionId, loops) > 0 {
+                _ = await core.drainOutbox()
+                await reloadQueues()
+                let left = await held(missionId, loops)
+                if left > 0 { return stayed(asked, heldWords(left), started) }
+            }
+            if started != pairing { return }
+            guard let client = core.client() else { return stayed(asked, "Connect to move this mission.", started) }
+            do {
+                let moved = try await client.moveMission(missionId, to: target.id, expectedVersion: snapshot?.version)
+                if started != pairing { return }
+                await movedMission(missionId, moved, target)
+            } catch {
+                stayed(asked, moveProblem(error), started)
+                // What is shown may be what made it fail.
+                if started == pairing { openMission(missionId, keepError: true) }
+            }
+        }
+    }
+
+    private func held(_ missionId: String, _ loops: Set<String>) async -> Int {
+        heldForMission(
+            missionId, openLoopIds: loops, commands: await core.commands.all(),
+            recordings: await core.outbox.all(), accountId: core.accounts.current
+        )
+    }
+
+    /// The dialog stays and says why the mission did not move.
+    private func stayed(_ asked: MissionMoving, _ why: String, _ started: Int64) {
+        if started != pairing { return }
+        var next = asked
+        next.busy = false
+        next.problem = why
+        moving = next
+    }
+
+    /// The truth at once, then read again: what stayed behind has left the mission.
+    private func movedMission(_ missionId: String, _ moved: MissionMoved, _ target: Space) async {
+        // A refresh already under way was asked before this and must not undo it.
+        await homeLatest.publish(homeLatest.begin()) {}
+        func there(_ item: MissionListItem) -> MissionListItem {
+            guard item.id == missionId else { return item }
+            var next = item
+            next.spaceId = moved.spaceId
+            return next
+        }
+        let graphShown = graph != nil
+        moving = nil
+        message = "Moved to \(target.label)."
+        missions = missions.map(there)
+        allMissions = allMissions?.map(there)
+        if mission?.mission.id == missionId { mission = mission?.after(moved) }
+        openQuestions = openQuestions?.map { question in
+            guard question.missionId == missionId else { return question }
+            var next = question
+            next.spaceId = moved.spaceId
+            return next
+        }
+        suggestions = nil
+        entities = nil
+        graph = nil
+        graphLayout = [:]
+        notifications = []
+        unreadCount = 0
+        undo = nil
+        // Any of them may quote what did not travel.
+        core.hooks.cancelAllNotifications()
+        await core.cache.forgetNotifications()
+        await core.cache.forgetMission(missionId)
+        openMission(missionId)
+        loadMissions()
+        loadInbox()
+        loadSuggestions()
+        loadOpenQuestions()
+        loadReview(keepError: true)
+        loadKnown()
+        if graphShown { loadGraph() }
+        refresh()
+        if allNotes.opened { reloadNotes() }
     }
 
     // MARK: Deleting a note
@@ -2123,6 +2271,8 @@ public final class RobbieModel {
         deleted = []
         canRename = false
         renaming = nil
+        movableMission = nil
+        moving = nil
         dismissedRecording = capture.filed
         searchDegraded = []
         searching = false

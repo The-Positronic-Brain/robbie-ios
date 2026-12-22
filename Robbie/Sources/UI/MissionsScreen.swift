@@ -526,6 +526,9 @@ struct MissionScreen: View {
         .robbieSnackbar()
         .modifier(RecordingAlerts())
         .onAppear { model.openMission(missionId) }
+        .task(id: shown?.mission.spaceId) {
+            if shown != nil { model.loadMovable(missionId) }
+        }
         .sheet(item: $confirming) { move in
             MoveSheet(action: move.action) { reason in
                 model.moveMission(missionId, toState: move.action.toState, reason: reason)
@@ -539,8 +542,8 @@ struct MissionScreen: View {
     @ViewBuilder private var unavailable: some View {
         if model.goneMission == missionId {
             KindEmptyState(
-                shape: .diamond, color: GraphColors.mission, icon: .flag, title: "This mission is no longer available",
-                detail: "It was deleted, or it is in an organization you can no longer see."
+                shape: .diamond, color: GraphColors.mission, icon: .flag, title: "This mission is no longer here",
+                detail: "It was moved or deleted, or it is in an organization you can no longer see."
             )
         } else if model.loadingMission {
             ProgressView()
@@ -561,7 +564,9 @@ struct MissionScreen: View {
         let queuedMove = model.pendingView.missionMoves[missionId]
         MissionHero(snapshot: snapshot)
         if let queuedMove { MovingRow(state: queuedMove) }
-        MissionActions(state: mission.state, saving: queuedMove != nil) { action in
+        MissionActions(
+            state: mission.state, saving: queuedMove != nil, onMoveOrganization: moveAction(mission)
+        ) { action in
             if action.needsReason || action.closes {
                 confirming = Move(action: action)
             } else {
@@ -580,6 +585,12 @@ struct MissionScreen: View {
         MissionClaims(snapshot: snapshot)
         MissionDecisions(decisions: snapshot.recentDecisions)
         history(mission.title)
+    }
+
+    /// Nil where this person may not move it, or there is nowhere to move it.
+    private func moveAction(_ mission: Mission) -> (() -> Void)? {
+        guard model.mayMove(mission.id, from: mission.spaceId) else { return nil }
+        return { model.askMoveMission(mission.id, from: mission.spaceId) }
     }
 
     @ViewBuilder private func capture(_ mission: Mission) -> some View {
@@ -646,6 +657,7 @@ private struct MissionHero: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            SpaceTag(spaceId: mission.spaceId)
             HStack(spacing: 12) {
                 MissionGlyph(state: mission.state, size: 64)
                 VStack(alignment: .leading, spacing: 4) {
@@ -699,11 +711,19 @@ private struct MovingRow: View {
 private struct MissionActions: View {
     var state: String
     var saving: Bool
+    var onMoveOrganization: (() -> Void)?
     var onAction: (MissionAction) -> Void
 
     var body: some View {
         FlowLayout(spacing: 8, lineSpacing: 8) {
             ForEach(missionActions(state), id: \.toState) { button($0) }
+            // A queued change of state goes first: the move names the version seen.
+            if let onMoveOrganization {
+                Button("Move to another organization", action: onMoveOrganization)
+                    .font(RobbieFont.labelLarge)
+                    .buttonStyle(.borderless)
+                    .frame(minHeight: 48)
+            }
         }
         .disabled(saving)
         .opacity(saving ? 0.5 : 1)

@@ -48,6 +48,7 @@ enum DemoLaunch {
             "correct-long": .note(DemoIds.voiceNote), "write-long": .write, "write-long-ax": .write,
             "new-mission-typing": .newMission, "answer": .questions, "cite": .note(DemoIds.voiceNote),
             "withdraw": .known, "rename": .note(DemoIds.voiceNote),
+            "move-mission": .mission(DemoIds.mission), "move-confirm": .mission(DemoIds.mission),
         ]
         Task {
             let model = services.model
@@ -65,12 +66,18 @@ enum DemoLaunch {
                 guard await until({ model.open != nil && model.canRename }), let note = model.open else { return }
                 model.askRename(note.id, title: note.title, auto: note.titleIsAuto)
             }
+            if screen == "move-mission" || screen == "move-confirm" {
+                guard await until({ model.movableMission == DemoIds.mission && model.mission != nil }),
+                      let mission = model.mission?.mission else { return }
+                model.askMoveMission(mission.id, from: mission.spaceId)
+                if screen == "move-confirm" { model.chooseMoveTarget(DemoIds.halcyon) }
+            }
             guard await until({ loaded(screen, services) }) else { return }
             var result = screen
             if typing.contains(screen) {
                 // All of the screen's fields, and a sheet's, not only the first one built.
                 try? await Task.sleep(nanoseconds: 1_500_000_000)
-                type(screen)
+                await type(screen)
                 // The keyboard up, the text laid out and the cursor brought into view.
                 try? await Task.sleep(nanoseconds: 3_000_000_000)
                 result += "\n" + CaretFollower.shared.report()
@@ -103,6 +110,8 @@ enum DemoLaunch {
         case "delete-note": return model.deletion != nil
         case "recording": return services.recording.recording
         case "rename": return model.renaming != nil
+        case "move-mission": return model.moving != nil
+        case "move-confirm": return model.moving?.preview != nil
         default: return true
         }
     }
@@ -123,13 +132,14 @@ enum DemoLaunch {
 
     /// Focuses the field the screen is about, cursor at its end, and types into it.
     @MainActor
-    private static func type(_ screen: String) {
+    private static func type(_ screen: String) async {
         // The pairing code is the second of the three; elsewhere it is the lowest multi-line one.
-        let found = screen == "pairing-code"
-            ? fields(multiline: false).dropFirst().first
-            : fields(multiline: true).last
-        guard let found, let field = found as? UITextInput & UIKeyInput else { return }
-        found.becomeFirstResponder()
+        @MainActor func target() -> UIView? {
+            screen == "pairing-code" ? fields(multiline: false).dropFirst().first : fields(multiline: true).last
+        }
+        // A field in a sheet still coming up is not there yet, or will not take the focus.
+        guard await until({ target().map { $0.isFirstResponder || $0.becomeFirstResponder() } ?? false }),
+              let found = target(), let field = found as? UITextInput & UIKeyInput else { return }
         field.selectedTextRange = field.textRange(from: field.endOfDocument, to: field.endOfDocument)
         let sentence = " Ines will bring the signed lease to Porto on Friday, and Lucia will check it."
         switch screen {

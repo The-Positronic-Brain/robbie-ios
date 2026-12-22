@@ -52,6 +52,7 @@ struct RobbieNavHost: View {
         }
         .sheet(isPresented: confirmingDeletion) { DeleteNoteSheet() }
         .sheet(isPresented: naming) { RenameSheet() }
+        .sheet(isPresented: moving) { MoveMissionSheet() }
         .onChange(of: model.deleted) { _, ids in
             if !ids.isEmpty { close(deleted: ids) }
         }
@@ -69,6 +70,10 @@ struct RobbieNavHost: View {
 
     private var confirmingDeletion: Binding<Bool> {
         Binding(get: { model.deletion != nil }, set: { if !$0 { model.cancelDeletion() } })
+    }
+
+    private var moving: Binding<Bool> {
+        Binding(get: { model.moving != nil }, set: { if !$0 { model.cancelMoveMission() } })
     }
 
     private var naming: Binding<Bool> {

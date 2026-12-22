@@ -240,6 +240,18 @@ public final class BrainClient: UploadApi, CommandApi, NotesApi, MissionSuggesti
         return true
     }
 
+    public func missionMove(_ missionId: String, to spaceId: String? = nil) async throws -> MissionMovePreview {
+        try await get(["v1", "missions", missionId, "move"], query: spaceId.map { [("to", $0)] } ?? [])
+    }
+
+    public func moveMission(_ missionId: String, to spaceId: String, expectedVersion: Int?) async throws -> MissionMoved {
+        let body = JSONValue.object([
+            "to_space_id": .string(spaceId),
+            "expected_version": expectedVersion.map { JSONValue.number(Double($0)) } ?? .null,
+        ])
+        return try await post(["v1", "missions", missionId, "move"], body)
+    }
+
     /// A note's missions, linked and suggested. A 404 also means a server that predates it.
     public func noteMissions(_ noteId: String) async throws -> NoteMissions {
         try await get(["v1", "evidence", noteId, "missions"])

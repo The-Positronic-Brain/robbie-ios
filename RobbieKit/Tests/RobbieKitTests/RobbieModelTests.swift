@@ -190,6 +190,86 @@ final class RobbieModelTests: XCTestCase {
         XCTAssertEqual(model.queued.map(\.id), ["old"])
     }
 
+    /// A server with the move route, two organizations to write in, and the given answer to a move.
+    private func moving(
+        _ answer: (Int, String) = (200, #"{"mission_id":"m1","space_id":"porto","version":4}"#)
+    ) {
+        let spaces = #"{"user":{"id":"ines","display_name":"Ines"},"device_id":"device-1","organizations":[],"#
+            + #""spaces":[{"id":"ines-private","name":"Ines","kind":"personal","role":"owner"},"#
+            + #"{"id":"porto","name":"Porto","kind":"project","role":"editor"}]}"#
+        server.handler.value = { request in
+            let session = #"{"device_id":"device-1","organization_id":"org-1","access_token":"t1","expires_in":3600}"#
+            switch (request.method, request.path) {
+            case (_, "/v1/devices/enroll"), (_, "/v1/devices/tokens"): return (200, session)
+            case (_, "/v1/devices/challenges"): return (200, #"{"nonce":"n","expires_in":60}"#)
+            case (_, "/v1/me"): return (200, spaces)
+            case ("GET", "/v1/missions/m1/move"):
+                return (200, request.query.isEmpty ? #"{"can_move":true}"# : #"{"can_move":true,"notes_unlinked":2}"#)
+            case ("POST", "/v1/missions/m1/move"): return answer
+            case ("POST", "/v1/client-commands/batch"): return (503, "{}")
+            default: return (200, #"{"items":[]}"#)
+            }
+        }
+    }
+
+    private func chosen(_ model: RobbieModel) async {
+        model.loadMovable("m1")
+        await model.settle()
+        model.askMoveMission("m1", from: "ines-private")
+        model.chooseMoveTarget("porto")
+        await model.settle()
+    }
+
+    private var moves: [FakeBrain.Seen] { server.requests("/v1/missions/m1/move").filter { $0.method == "POST" } }
+
+    func testAServerWithoutMovingOffersNone() async {
+        let model = await paired()
+        server.handler.value = { _ in (404, #"{"message":"Route GET:/v1/missions/m1/move not found"}"#) }
+        model.loadMovable("m1")
+        await model.settle()
+        XCTAssertFalse(model.mayMove("m1", from: "ines-private"))
+    }
+
+    func testAMissionIsMovedAfterSayingWhatStaysBehind() async throws {
+        moving()
+        let model = await paired()
+        await chosen(model)
+        XCTAssertTrue(model.mayMove("m1", from: "ines-private"))
+        XCTAssertEqual(model.moving?.preview?.notesUnlinked, 2)
+        model.confirmMoveMission()
+        await model.settle()
+        XCTAssertNil(model.moving)
+        XCTAssertEqual(model.message, "Moved to Porto.")
+        let body = try JSONDecoder().decode(JSONValue.self, from: XCTUnwrap(moves.first).body)
+        XCTAssertEqual(body["to_space_id"]?.content, "porto")
+    }
+
+    func testARefusedMoveStaysAndSaysWhy() async {
+        moving((403, #"{"title":"Forbidden","status":403}"#))
+        let model = await paired()
+        await chosen(model)
+        model.confirmMoveMission()
+        await model.settle()
+        XCTAssertEqual(model.moving?.problem, "You may not move this mission there.")
+        XCTAssertEqual(model.moving?.busy, false)
+    }
+
+    func testAMoveWaitsForWhatIsStillOnThePhone() async throws {
+        moving()
+        let core = core()
+        let model = RobbieModel(core: core)
+        model.pair(baseUrl: "https://brain.example/", code: "code", deviceName: "")
+        await model.settle()
+        try await core.commands.insert(
+            textCaptureCommand(spaceId: "ines-private", text: "Lucia", title: nil, missionId: "m1").owned(by: "ines")
+        )
+        await chosen(model)
+        model.confirmMoveMission()
+        await model.settle()
+        XCTAssertEqual(model.moving?.problem, heldWords(1))
+        XCTAssertTrue(moves.isEmpty)
+    }
+
     /// A server with the rename route, answering it as given.
     private func renaming(_ answer: (Int, String) = (200, #"{"title":"Gate","title_is_auto":false}"#)) {
         let note = #"{"id":"ev-1","space_id":"ines-private","kind":"text","title":"Old","title_is_auto":true,"#

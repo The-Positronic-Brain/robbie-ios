@@ -85,6 +85,10 @@ final class DemoBrain: @unchecked Sendable {
             return evidence(path)
         case "mission-suggestions": return json(MissionSuggestionList(items: waiting.filter { seen($0.spaceId) }))
         case "missions":
+            if path.count == 3 && path[2] == "move" {
+                if method == "POST" { return json(MissionMoved(spaceId: DemoIds.halcyon, version: 2)) }
+                return json(MissionMovePreview(canMove: true, notesUnlinked: 3, claimsUnlinked: 2))
+            }
             if path.count == 3 { return json(MissionTimeline(items: timeline)) }
             if path.count == 2 { return snapshot(path[1]).flatMap { json($0) } }
             return json(MissionList(items: missions.filter { seen($0.spaceId ?? "") }))
