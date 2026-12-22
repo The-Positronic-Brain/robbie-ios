@@ -107,4 +107,44 @@ final class ManifestTests: XCTestCase {
             ["garbage one", "garbage two"]
         )
     }
+
+    private func core(durationOf: @escaping @Sendable (URL) async -> Int64?) throws -> AppCore {
+        let recordings = directory.appendingPathComponent("recordings", isDirectory: true)
+        try FileManager.default.createDirectory(at: recordings, withIntermediateDirectories: true)
+        try Data("garbage".utf8).write(to: recordings.appendingPathComponent("outbox.json"))
+        try Data([1, 2, 3]).write(to: recordings.appendingPathComponent("lost.m4a"))
+        return AppCore(
+            directory: directory, sessions: InMemorySessionStore(), key: InMemorySigningKey(), durationOf: durationOf
+        )
+    }
+
+    func testARecoveredRecordingGetsTheLengthTheAudioTells() async throws {
+        let core = try core(durationOf: { _ in 5_000 })
+        await core.recoverRecordings()
+        let rows = await core.outbox.all()
+        XCTAssertEqual(rows.map(\.durationMs), [5_000])
+        // And it is saved.
+        let again = await OutboxStore(directory: core.recordingsDirectory).all()
+        XCTAssertEqual(again.map(\.durationMs), [5_000])
+    }
+
+    func testARecordingWhoseLengthIsUnknownIsListedAndSentWithoutOne() async throws {
+        let core = try core(durationOf: { _ in nil })
+        await core.recoverRecordings()
+        let rows = await core.outbox.all()
+        XCTAssertEqual(rows.map(\.durationMs), [0])
+        XCTAssertEqual(localNotes(rows, []).map(\.item.durationMs), [nil])
+
+        await core.outbox.claim(id: "lost", accountId: "ines")
+        await core.outbox.setSpace(id: "lost", spaceId: "space-1")
+        let server = FakeBrain()
+        server.handler.value = { _ in (400, #"{"title":"Bad Request","status":400}"#) }
+        let client = try BrainClient(
+            baseURL: "https://brain.example", organizationId: "o", accessToken: { _ in "t" }, transport: server.transport
+        )
+        await Uploader(store: core.outbox, accountFor: { "ines" }) { client }.drain()
+        let declared = try XCTUnwrap(server.requests("/v1/uploads").first)
+        XCTAssertFalse(String(decoding: declared.body, as: UTF8.self).contains("duration_ms"))
+    }
 }
+

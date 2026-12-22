@@ -196,6 +196,13 @@ public final class FinishedRecordings: @unchecked Sendable {
                 if cutShort { onInterrupted(true) }
             }
         }
+        // Rows recovered from a damaged queue know their audio but not yet its length.
+        for row in await store.all() where row.durationMs == 0 && row.state != .sent {
+            let audio = store.fileURL(for: row)
+            guard FileManager.default.fileExists(atPath: audio.path), let duration = await durationOf(audio)
+            else { continue }
+            await store.setDuration(id: row.id, ms: duration)
+        }
         return filed
     }
 }

@@ -190,9 +190,24 @@ public struct AccountBook: Codable, Sendable, Equatable {
  choices per account. Thread safe; every write is on disk when the call returns.
  */
 public final class AccountStore: @unchecked Sendable {
+
+    private enum Stored {
+        case absent
+        /// There, but not to be read now, or damaged and not yet set aside: hands off.
+        case unreadable
+        /// Set aside; what it said is lost.
+        case damaged
+        case book(AccountBook)
+    }
+
     private let lock = NSRecursiveLock()
+    private let load: () -> Stored
     private let write: (Data) -> Void
-    private var value: AccountBook
+    private var value = AccountBook()
+    private var readable = false
+    /// Asked while the book could not be read, and owed to it once it can.
+    private var signOutOwed = false
+    private var forgetOwed = false
     private var watchers = Watchers<AccountBook>()
     /// In memory only: no request outlives the process that started it.
     private var syncsBegun: Int64 = 0
@@ -203,25 +218,85 @@ public final class AccountStore: @unchecked Sendable {
         write: @escaping (Data) -> Void,
         pairedBeforeFirstRun: () -> String? = { nil }
     ) {
+        let found = read().map { data in
+            (try? JSONDecoder().decode(AccountBook.self, from: data)).map(Stored.book) ?? .damaged
+        } ?? .absent
+        self.load = { found }
         self.write = write
-        if let stored = read(), let book = try? JSONDecoder().decode(AccountBook.self, from: stored) {
-            value = book
-        } else {
+        start(found, pairedBeforeFirstRun)
+    }
+
+    /// A file that cannot be read is left alone and tried again; a damaged one is set aside.
+    public init(file: URL, pairedBeforeFirstRun: () -> String? = { nil }) {
+        StoreFile.prepare(file.deletingLastPathComponent())
+        let load: () -> Stored = {
+            guard FileManager.default.fileExists(atPath: file.path) else { return .absent }
+            guard let data = try? Data(contentsOf: file) else { return .unreadable }
+            if let book = try? JSONDecoder().decode(AccountBook.self, from: data) { return .book(book) }
+            return StoreFile.setAside(data, of: file) ? .damaged : .unreadable
+        }
+        self.load = load
+        self.write = { try? StoreFile.write($0, to: file) }
+        start(load(), pairedBeforeFirstRun)
+    }
+
+    private func start(_ found: Stored, _ pairedBeforeFirstRun: () -> String?) {
+        switch found {
+        case .absent:
             var book = AccountBook()
             book.legacyDevice = pairedBeforeFirstRun()
             book.legacyCache = book.legacyDevice != nil
+            readable = true
+            put(book)
+        case .unreadable:
+            break
+        case .damaged:
+            readable = true
+            put(Self.afterDamage)
+        case .book(let book):
+            readable = true
             value = book
-            if let data = try? JSONEncoder().encode(book) { write(data) }
         }
     }
 
-    public convenience init(file: URL, pairedBeforeFirstRun: () -> String? = { nil }) {
-        StoreFile.prepare(file.deletingLastPathComponent())
-        self.init(
-            read: { try? Data(contentsOf: file) },
-            write: { try? StoreFile.write($0, to: file) },
-            pairedBeforeFirstRun: pairedBeforeFirstRun
-        )
+    /// Nothing is assumed about who came before: rows with no proven owner wait for the person,
+    /// and a cache of nobody known is emptied at the next sign in.
+    private static var afterDamage: AccountBook {
+        var book = AccountBook()
+        book.cacheOwner = ""
+        return book
+    }
+
+    /// Reads the book if it could not be read before. Call with the lock held.
+    private func open() {
+        if readable { return }
+        var book: AccountBook
+        switch load() {
+        case .unreadable: return
+        case .absent: book = AccountBook()
+        case .damaged: book = Self.afterDamage
+        case .book(let stored): book = stored
+        }
+        readable = true
+        if signOutOwed {
+            book.current = nil
+            book.legacyCache = false
+        }
+        if forgetOwed {
+            book.cacheOwner = nil
+            book.legacyCache = false
+        }
+        // Whatever was seen while it was closed is out of date.
+        book.version += 1
+        put(book)
+    }
+
+    /// False while the file cannot be read: nothing is known about who is signed in.
+    var isReadable: Bool {
+        locked {
+            open()
+            return readable
+        }
     }
 
     private func locked<T>(_ body: () -> T) -> T {
@@ -230,13 +305,19 @@ public final class AccountStore: @unchecked Sendable {
         return body()
     }
 
-    public var book: AccountBook { locked { value } }
+    public var book: AccountBook {
+        locked {
+            open()
+            return value
+        }
+    }
     public var current: String? { book.current }
     public var version: Int64 { book.version }
 
     public func changes() -> AsyncStream<AccountBook> {
         locked {
-            watchers.stream(value) { [weak self] token in
+            open()
+            return watchers.stream(value) { [weak self] token in
                 guard let self else { return }
                 self.locked { self.watchers.remove(token) }
             }
@@ -255,6 +336,7 @@ public final class AccountStore: @unchecked Sendable {
     public func isSuperseded(_ sync: Int64) -> Bool { locked { sync < syncApplied } }
 
     private func put(_ next: AccountBook) {
+        if !readable { return }
         if let data = try? JSONEncoder().encode(next) { write(data) }
         value = next
         watchers.send(next)
@@ -270,8 +352,9 @@ public final class AccountStore: @unchecked Sendable {
         _ accountId: String, _ spaces: [Space], sync: Int64? = nil, stillCurrent: () -> Bool = { true }
     ) -> Set<String>? {
         locked {
+            open()
             let sync = sync ?? beginSync()
-            if !stillCurrent() || isSuperseded(sync) { return nil }
+            if !readable || !stillCurrent() || isSuperseded(sync) { return nil }
             syncApplied = sync
             var book = value
             let before = book.accounts[accountId] ?? AccountData()
@@ -294,6 +377,8 @@ public final class AccountStore: @unchecked Sendable {
 
     public func signOut() {
         locked {
+            open()
+            if !readable { signOutOwed = true }
             var book = value
             book.current = nil
             book.legacyCache = false
@@ -305,6 +390,8 @@ public final class AccountStore: @unchecked Sendable {
     /// The cache has been emptied: it is nobody's.
     public func forgetCache() {
         locked {
+            open()
+            if !readable { forgetOwed = true }
             var book = value
             book.cacheOwner = nil
             book.legacyCache = false
@@ -325,6 +412,7 @@ public final class AccountStore: @unchecked Sendable {
 
     private func update(_ change: (inout AccountData) -> Void) {
         locked {
+            open()
             var book = value
             guard let id = book.current else { return }
             var data = book.data

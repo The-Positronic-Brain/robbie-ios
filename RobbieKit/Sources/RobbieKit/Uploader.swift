@@ -168,7 +168,8 @@ public struct Uploader: Sendable {
             byteSize: note.byteSize,
             contentHash: note.contentHash,
             title: note.title,
-            durationMs: note.durationMs,
+            // Zero is "not known".
+            durationMs: note.durationMs > 0 ? note.durationMs : nil,
             missionId: note.missionId,
             diarize: note.diarize ? true : nil,
             occurredAt: isoInstant(millis: note.recordedAtEpochMs)

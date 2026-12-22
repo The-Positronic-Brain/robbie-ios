@@ -268,7 +268,7 @@ public final class AppCore: Sendable {
                 hooks.deletePlaybackFiles()
             }
         }
-        guard started == pairing else { return nil }
+        guard started == pairing, accounts.isReadable else { return nil }
         return Membership(spaceIds: accounts.book.spaces.map(\.id), version: accounts.version)
     }
 

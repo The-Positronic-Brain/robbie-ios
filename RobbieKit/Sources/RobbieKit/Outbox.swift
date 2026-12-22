@@ -187,15 +187,20 @@ enum StoreFile {
         let whole = try? decoder.decode([Lossy<Row>].self, from: data)
         if let whole, whole.allSatisfy({ $0.value != nil }) { return (whole.compactMap(\.value), false) }
 
+        guard setAside(data, of: url) else { return nil }
+        if let whole { return (whole.compactMap(\.value), true) }
+        return (objects(in: data).compactMap { try? decoder.decode(Row.self, from: $0) }, true)
+    }
+
+    /// Keeps a copy of a damaged file under a name nothing else holds.
+    static func setAside(_ data: Data, of url: URL) -> Bool {
         var aside = url.appendingPathExtension("unreadable")
         var number = 1
-        while files.fileExists(atPath: aside.path) {
+        while FileManager.default.fileExists(atPath: aside.path) {
             number += 1
             aside = url.appendingPathExtension("unreadable-\(number)")
         }
-        do { try write(data, to: aside) } catch { return nil }
-        if let whole { return (whole.compactMap(\.value), true) }
-        return (objects(in: data).compactMap { try? decoder.decode(Row.self, from: $0) }, true)
+        return (try? write(data, to: aside)) != nil
     }
 
     /// The complete objects directly inside an array that does not parse as a whole.
@@ -396,6 +401,7 @@ public actor OutboxStore {
     }
 
     public func setListed(id: String) { update(id) { $0.listed = true } }
+    func setDuration(id: String, ms: Int64) { update(id) { $0.durationMs = ms } }
     public func claim(id: String, accountId: String) { update(id) { $0.accountId = accountId } }
     public func setSpace(id: String, spaceId: String) { update(id) { $0.spaceId = spaceId } }
     public func clearTitle(id: String) { update(id) { $0.title = nil } }
