@@ -66,18 +66,23 @@ jobs:
           unzip -q xcodegen.zip
       - run: '"$RUNNER_TEMP/xcodegen/bin/xcodegen" generate'
       - run: |
+          set -o pipefail
           python3 scripts/annotate.py xcodebuild build \
             -project Robbie.xcodeproj -scheme Robbie \
             -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$RUNNER_TEMP/build.log"
       - name: Pictures of every screen
         if: github.ref == 'refs/heads/ios-port'
         run: |
-          scripts/screens.sh build/Build/Products/Debug-iphonesimulator/Robbie.app "$RUNNER_TEMP/screens"
-          cd "$RUNNER_TEMP/screens"
-          sips -Z 1100 *.png >/dev/null
+          scripts/screens.sh build/Build/Products/Debug-iphonesimulator/Robbie.app "$RUNNER_TEMP/screens" 2>&1 | tee "$RUNNER_TEMP/screens.log"
+          sips -Z 1100 "$RUNNER_TEMP"/screens/*.png >/dev/null
+      - name: Leave the log and the pictures on a branch
+        if: always() && github.ref == 'refs/heads/ios-port'
+        run: |
+          mkdir -p "$RUNNER_TEMP/screens" && cd "$RUNNER_TEMP/screens"
+          cp "$RUNNER_TEMP"/*.log . || true
           git init -q -b "ci-screens-${{ matrix.os }}"
           git add .
-          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "Pictures of ${GITHUB_SHA::7}"
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -q --allow-empty -m "${GITHUB_SHA::7}"
           git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" HEAD
