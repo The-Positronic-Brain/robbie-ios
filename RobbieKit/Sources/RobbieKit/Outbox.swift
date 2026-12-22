@@ -48,6 +48,9 @@ public struct OutboxNote: Codable, Sendable, Identifiable, Equatable {
     public var recordedAt: Date { Date(timeIntervalSince1970: Double(recordedAtEpochMs) / 1000) }
     public var isQueued: Bool { state == .pending || state == .sending }
 
+    /// No upload of it has started, so what it is sent as can still change.
+    public var awaitsUpload: Bool { uploadId == nil && (state == .pending || state == .refused) }
+
     public init(
         id: String = UUID().uuidString.lowercased(),
         fileName: String,
@@ -433,6 +436,19 @@ public actor OutboxStore {
     }
 
     /// "Send again": from the beginning, in a session of its own. Only for a refused one.
+    /// The name and voices of a recording whose upload has not started. Callers hold `sending`,
+    /// under which an upload reads them.
+    @discardableResult
+    public func rename(id: String, title: String?, diarize: Bool?) -> Bool {
+        guard let note = all().first(where: { $0.id == id }), note.awaitsUpload else { return false }
+        return update(id) { $0.title = title; $0.diarize = diarize ?? $0.diarize }
+    }
+
+    /// The server's name for a sent recording, shown here until its list shows the note.
+    public func setName(evidenceId: String, title: String?) {
+        for note in all() where note.evidenceId == evidenceId { _ = update(note.id) { $0.title = title } }
+    }
+
     public func retry(id: String) {
         open()
         guard notes.contains(where: { $0.id == id && $0.state == .refused }) else { return }

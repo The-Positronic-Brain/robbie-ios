@@ -47,7 +47,7 @@ enum DemoLaunch {
             "delete-note": .note(DemoIds.voiceNote), "correct-last": .note(DemoIds.voiceNote),
             "correct-long": .note(DemoIds.voiceNote), "write-long": .write, "write-long-ax": .write,
             "new-mission-typing": .newMission, "answer": .questions, "cite": .note(DemoIds.voiceNote),
-            "withdraw": .known,
+            "withdraw": .known, "rename": .note(DemoIds.voiceNote),
         ]
         Task {
             let model = services.model
@@ -59,6 +59,12 @@ enum DemoLaunch {
                 let id = DemoIds.voiceNote
                 model.askDelete(id, kind: noteKindAudio, spaceId: DemoIds.meridian, routeId: id)
             }
+            if screen == "recording" { services.recording.demo() }
+            if screen == "home-several" { services.recording.diarize = true }
+            if screen == "rename" {
+                guard await until({ model.open != nil && model.canRename }), let note = model.open else { return }
+                model.askRename(note.id, title: note.title, auto: note.titleIsAuto)
+            }
             guard await until({ loaded(screen, services) }) else { return }
             var result = screen
             if typing.contains(screen) {
@@ -69,8 +75,8 @@ enum DemoLaunch {
                 try? await Task.sleep(nanoseconds: 3_000_000_000)
                 result += "\n" + CaretFollower.shared.report()
             } else {
-                // Long enough to be drawn.
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                // Long enough to be drawn, with the keyboard where the dialog raises it.
+                try? await Task.sleep(nanoseconds: screen == "rename" ? 3_000_000_000 : 1_000_000_000)
             }
             try? Data(result.utf8).write(
                 to: URL.documentsDirectory.appendingPathComponent("screen-ready"), options: .atomic
@@ -95,6 +101,8 @@ enum DemoLaunch {
         case "questions", "answer": return model.openQuestions != nil
         case "suggestions": return model.suggestions != nil
         case "delete-note": return model.deletion != nil
+        case "recording": return services.recording.recording
+        case "rename": return model.renaming != nil
         default: return true
         }
     }

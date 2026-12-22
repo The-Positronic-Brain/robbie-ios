@@ -67,6 +67,15 @@ public struct CommandSender: Sendable {
         return await removeIfSafe(id)
     }
 
+    /// Renames a written note that has not been submitted.
+    public func rename(id: String, title: String?) async -> LocalRename {
+        await store.sending.withLock {
+            guard let command = await store.all().first(where: { $0.id == id }) else { return LocalRename.gone }
+            if command.state == .sent, let evidenceId = command.evidenceId { return .sent(evidenceId) }
+            return await store.rename(id: id, title: title) ? .renamed : .started
+        }
+    }
+
     private func removeIfSafe(_ id: String) async -> Removal {
         await store.sending.withLock {
             guard let command = await store.all().first(where: { $0.id == id }) else { return Removal.erased }

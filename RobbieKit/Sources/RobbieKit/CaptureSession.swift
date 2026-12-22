@@ -60,6 +60,9 @@ public final class CaptureSession {
     /// Moves when a finished take could not be queued; its audio and sidecar stay for recovery.
     public private(set) var unsaved = 0
 
+    /// The id of the last recording queued, until another one starts.
+    public private(set) var filed: String?
+
     @ObservationIgnored private var take: Take?
     @ObservationIgnored private var work: Task<Void, Never>?
     @ObservationIgnored private let recordings: FinishedRecordings
@@ -96,6 +99,7 @@ public final class CaptureSession {
         if take != nil { return false }
         take = Take(file: file, target: target, mediaType: mediaType, startedAtEpochMs: startedAtEpochMs)
         recordings.open(file)
+        filed = nil
         state = CaptureState(phase: .starting, spaceId: target.spaceId, missionId: target.missionId)
         return true
     }
@@ -178,7 +182,10 @@ public final class CaptureSession {
             // Counted before `onIdle`, which is where the app looks.
             if filed == nil { self.unsaved += 1 }
             self.done()
-            if filed == true { self.onFiled() }
+            if filed == true {
+                self.filed = file.deletingPathExtension().lastPathComponent
+                self.onFiled()
+            }
         }
     }
 

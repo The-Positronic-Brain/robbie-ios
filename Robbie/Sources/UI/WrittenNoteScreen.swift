@@ -10,6 +10,8 @@ struct WrittenNoteScreen: View {
     var note: NoteDetail
     /// Nil where the note cannot be deleted.
     var onDelete: (() -> Void)?
+    /// Nil where the note cannot be renamed.
+    var onRename: (() -> Void)?
 
     private var processing: Bool { note.segments.isEmpty }
     private var segments: [NoteSegment] { note.segments.sorted { $0.ordinal < $1.ordinal } }
@@ -52,7 +54,10 @@ struct WrittenNoteScreen: View {
 
     private var head: some View {
         VStack(alignment: .leading, spacing: 6) {
-            NoteTitle(title: note.title, auto: note.titleIsAuto, font: RobbieFont.headlineSmall, lines: 6)
+            NoteHeading(
+                title: note.title, auto: note.titleIsAuto, font: RobbieFont.headlineSmall, lines: 6,
+                onRename: onRename
+            )
             Text("\(dayLabel(note.capturedAt)) \(timeLabel(note.capturedAt))")
                 .font(RobbieFont.bodyMedium)
                 .foregroundStyle(Theme.onSurfaceVariant)

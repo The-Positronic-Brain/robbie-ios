@@ -61,7 +61,7 @@ A Debug build started with `-robbie-demo` runs on invented data with no server a
 `write`, `inbox`, `settings`, `review`, `known`, `search`, `graph`, `missions`, `new-mission`,
 `mission`, `questions`, `suggestions`, `delete-note`, and with the keyboard up `correct-last`,
 `correct-long`, `write-long`, `write-long-ax`, `new-mission-typing`, `answer`, `cite`,
-`withdraw`, `pairing-code`. Neither is compiled into a Release build.
+`withdraw`, `pairing-code`, `recording`, `rename`, `home-several`. Neither is compiled into a Release build.
 
 ### Tests
 

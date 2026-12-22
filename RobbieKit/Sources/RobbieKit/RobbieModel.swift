@@ -116,6 +116,10 @@ public final class RobbieModel {
     public private(set) var deletion: PendingDeletion?
     /// The ids a note just deleted was shown under: its screen closes.
     public private(set) var deleted: Set<String> = []
+    /// The server can rename notes, once it has said so.
+    public private(set) var canRename = false
+    /// The naming dialog that is open.
+    public private(set) var renaming: Renaming?
     public private(set) var searchDegraded: [String] = []
     public private(set) var searching = false
     public private(set) var searched = false
@@ -154,6 +158,8 @@ public final class RobbieModel {
     public let capture: CaptureSession
     @ObservationIgnored public let core: AppCore
 
+    @ObservationIgnored private var renamingCount = 0
+    private var dismissedRecording: String?
     @ObservationIgnored private var allQueued: [OutboxNote] = []
     @ObservationIgnored private var allCommands: [PendingCommand] = []
     @ObservationIgnored private var sentRecordings: Set<String>?
@@ -362,6 +368,195 @@ public final class RobbieModel {
             core.hooks.scheduleUpload()
             await sendWhatIsWaiting(started)
         }
+    }
+
+    // MARK: Naming a note
+
+    /// Asked until the server has the route; a server without it, or out of reach, offers nothing.
+    public func loadRenameRoute() {
+        let started = pairing
+        guard !canRename, let client = core.client() else { return }
+        launch { [self] in
+            let found = try? await client.hasRenameRoute()
+            if started == pairing && found == true { canRename = true }
+        }
+    }
+
+    /// Whether a note on the server, of this space, may be renamed.
+    public func mayRename(spaceId: String) -> Bool {
+        canRename && spaces.writable().contains { $0.id == spaceId }
+    }
+
+    public func mayRename(_ note: OutboxNote) -> Bool {
+        if note.state == .sent { return note.evidenceId != nil && mayRename(spaceId: note.spaceId) }
+        return note.awaitsUpload
+    }
+
+    public func askRename(_ evidenceId: String, title: String?, auto: Bool) {
+        show(.server(evidenceId), current: title, auto: auto)
+    }
+
+    /// For a recording by its row here, sent meanwhile or not.
+    public func askRenameRecording(_ rowId: String) {
+        let started = pairing
+        launch { [self] in
+            guard let note = await core.outbox.all().first(where: { $0.id == rowId }), started == pairing
+            else { return }
+            if note.state == .sent, let evidenceId = note.evidenceId {
+                show(.server(evidenceId), current: note.title)
+            } else {
+                show(.recording(rowId), current: note.title, severalVoices: note.awaitsUpload ? note.diarize : nil)
+            }
+        }
+    }
+
+    /// The same for a written note.
+    public func askRenameWritten(_ rowId: String) {
+        let started = pairing
+        launch { [self] in
+            guard let command = await core.commands.all().first(where: { $0.id == rowId }), started == pairing
+            else { return }
+            let title = command.payload["title"]?.content
+            if command.state == .sent, let evidenceId = command.evidenceId {
+                show(.server(evidenceId), current: title)
+            } else {
+                show(.written(rowId), current: title)
+            }
+        }
+    }
+
+    private func show(_ target: Renaming.Target, current: String?, auto: Bool = false, severalVoices: Bool? = nil) {
+        renamingCount += 1
+        renaming = Renaming(
+            id: renamingCount, target: target, current: current ?? "", auto: auto, severalVoices: severalVoices
+        )
+    }
+
+    public func cancelRenaming() { renaming = nil }
+
+    /// The recording just queued, while its "Recording saved." is still to be shown.
+    public var savedRecording: String? {
+        capture.filed == dismissedRecording ? nil : capture.filed
+    }
+
+    public func dismissSavedRecording() { dismissedRecording = capture.filed }
+
+    public func nameSavedRecording() {
+        guard let rowId = savedRecording else { return }
+        dismissSavedRecording()
+        askRenameRecording(rowId)
+    }
+
+    public func saveName(_ typed: String, severalVoices: Bool = false) {
+        guard var asked = renaming, !asked.busy else { return }
+        let title = noteName(typed)
+        if title == noteName(asked.current) && (asked.severalVoices ?? severalVoices) == severalVoices {
+            renaming = nil
+            return
+        }
+        asked.busy = true
+        asked.problem = nil
+        renaming = asked
+        let started = pairing
+        launch { [self] in
+            let outcome: LocalRename
+            switch asked.target {
+            case .server(let evidenceId):
+                await renameOnServer(evidenceId, title, asked, started)
+                return
+            case .recording(let rowId):
+                // Only what the dialog offered to change.
+                let voices = asked.severalVoices == nil ? nil : severalVoices
+                outcome = await core.uploader.rename(id: rowId, title: title, diarize: voices)
+            case .written(let rowId):
+                outcome = await core.commandSender.rename(id: rowId, title: title)
+            }
+            await reloadQueues()
+            if started != pairing { return }
+            switch outcome {
+            case .renamed:
+                if renaming?.id == asked.id { renaming = nil }
+            case .sent(let evidenceId):
+                if let voices = asked.severalVoices, voices != severalVoices {
+                    var next = asked
+                    next.target = .server(evidenceId)
+                    next.severalVoices = nil
+                    failed(next, "It has been sent, so who is speaking can no longer change. Save again to keep the name.")
+                } else {
+                    await renameOnServer(evidenceId, title, asked, started)
+                }
+            case .started:
+                var next = asked
+                next.severalVoices = nil
+                failed(next, "It is being sent. Its name can be changed once it has arrived.")
+            case .gone:
+                failed(asked, "This is no longer on this phone.")
+            }
+        }
+    }
+
+    /// The dialog stays open and says why, unless it was closed meanwhile.
+    private func failed(_ asked: Renaming, _ why: String) {
+        guard renaming?.id == asked.id else { return }
+        var next = asked
+        next.busy = false
+        next.problem = why
+        renaming = next
+    }
+
+    private func renameOnServer(_ evidenceId: String, _ title: String?, _ asked: Renaming, _ started: Int64) async {
+        guard let client = core.client() else {
+            failed(asked, renameProblem(URLError(.notConnectedToInternet)))
+            return
+        }
+        do {
+            let name = try await client.renameNote(evidenceId, title: title)
+            if started != pairing { return }
+            if renaming?.id == asked.id { renaming = nil }
+            await renamed(evidenceId, name)
+        } catch {
+            if started == pairing { failed(asked, renameProblem(error)) }
+        }
+    }
+
+    /// The new name, everywhere the old one is on screen or saved.
+    private func renamed(_ id: String, _ name: NoteName) async {
+        // A refresh already under way was asked before this and must not bring the old name back.
+        await homeLatest.publish(homeLatest.begin()) {}
+        func named(_ item: NoteListItem) -> NoteListItem {
+            guard item.id == id else { return item }
+            var next = item
+            next.title = name.title
+            next.titleIsAuto = name.titleIsAuto
+            return next
+        }
+        notes = notes.map(named)
+        allNotes.page.items = allNotes.page.items.map(named)
+        if open?.id == id {
+            open?.title = name.title
+            open?.titleIsAuto = name.titleIsAuto
+        }
+        if written?.id == id {
+            written?.title = name.title
+            written?.titleIsAuto = name.titleIsAuto
+        }
+        searchHits = searchHits.map { hit in
+            guard hit.evidenceId == id else { return hit }
+            var next = hit
+            next.title = name.title
+            next.titleIsAuto = name.titleIsAuto
+            return next
+        }
+        for index in mission?.linkedNotes?.indices ?? 0..<0 where mission?.linkedNotes?[index].evidenceId == id {
+            mission?.linkedNotes?[index].title = name.title
+        }
+        await core.outbox.setName(evidenceId: id, title: name.title)
+        await core.commands.setName(evidenceId: id, title: name.title)
+        if let account = core.accounts.current {
+            await core.cache.rename(account: account, id: id, to: name)
+        }
+        await reloadQueues()
+        refresh()
     }
 
     // MARK: Deleting a note
@@ -1926,6 +2121,9 @@ public final class RobbieModel {
         deletable = nil
         deletion = nil
         deleted = []
+        canRename = false
+        renaming = nil
+        dismissedRecording = capture.filed
         searchDegraded = []
         searching = false
         searched = false

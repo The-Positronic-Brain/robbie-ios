@@ -222,6 +222,24 @@ public final class BrainClient: UploadApi, CommandApi, NotesApi, MissionSuggesti
         _ = try await send("DELETE", wire.url(["v1", "evidence", evidenceId]))
     }
 
+    public func renameNote(_ evidenceId: String, title: String?) async throws -> NoteName {
+        let body = JSONValue.object(["title": title.map(JSONValue.string) ?? .null])
+        let url = wire.url(["v1", "evidence", evidenceId])
+        return try Wire.decode(await send("PATCH", url, body: JSONEncoder().encode(body)))
+    }
+
+    /// Whether the server can rename at all. `-` is no note's id, so nothing can be changed: the
+    /// route answers that it is not one (400), a server without the route answers 404.
+    public func hasRenameRoute() async throws -> Bool {
+        do {
+            let body = JSONValue.object(["title": .null])
+            _ = try await send("PATCH", wire.url(["v1", "evidence", "-"]), body: JSONEncoder().encode(body))
+        } catch let error as BrainError where [400, 404, 405].contains(error.status) {
+            return error.status == 400
+        }
+        return true
+    }
+
     /// A note's missions, linked and suggested. A 404 also means a server that predates it.
     public func noteMissions(_ noteId: String) async throws -> NoteMissions {
         try await get(["v1", "evidence", noteId, "missions"])

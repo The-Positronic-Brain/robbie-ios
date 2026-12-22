@@ -16,6 +16,8 @@ struct TranscriptScreen: View {
     var detail: AudioEvidenceDetail
     /// Nil where the note cannot be deleted.
     var onDelete: (() -> Void)?
+    /// Nil where the note cannot be renamed.
+    var onRename: (() -> Void)?
 
     @State var editing = false
     @State var drafts: [String: TranscriptEdit] = [:]
@@ -34,7 +36,9 @@ struct TranscriptScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Above everything, also while editing: that is when hearing it helps most.
+            // Out of the way while correcting, when the keyboard needs the room.
+            if !editing { heading }
+            // Above the words, also while editing: that is when hearing it helps most.
             PlayerBar()
             if detail.transcript.isEmpty {
                 untranscribed
@@ -49,7 +53,7 @@ struct TranscriptScreen: View {
             if DemoLaunch.startsCiting { citing = detail.transcript.last }
         }
         #endif
-        .navigationTitle(detail.title ?? untitledNote)
+        .navigationTitle("Note")
         .navigationBarBackButtonHidden(editing)
         .toolbar { toolbar }
         .robbieSnackbar()
@@ -64,6 +68,15 @@ struct TranscriptScreen: View {
                 ? "One line has been changed and not saved."
                 : "\(changed) lines have been changed and not saved.")
         }
+    }
+
+    private var heading: some View {
+        NoteHeading(
+            title: detail.title, auto: detail.titleIsAuto, font: RobbieFont.titleLarge, lines: 3,
+            onRename: onRename
+        )
+        .padding(.horizontal, 16)
+        .padding(.top, 4)
     }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {

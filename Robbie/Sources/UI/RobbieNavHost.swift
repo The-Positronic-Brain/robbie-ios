@@ -51,6 +51,7 @@ struct RobbieNavHost: View {
                 .navigationDestination(for: Route.self) { route in RouteView(route: route) }
         }
         .sheet(isPresented: confirmingDeletion) { DeleteNoteSheet() }
+        .sheet(isPresented: naming) { RenameSheet() }
         .onChange(of: model.deleted) { _, ids in
             if !ids.isEmpty { close(deleted: ids) }
         }
@@ -68,6 +69,10 @@ struct RobbieNavHost: View {
 
     private var confirmingDeletion: Binding<Bool> {
         Binding(get: { model.deletion != nil }, set: { if !$0 { model.cancelDeletion() } })
+    }
+
+    private var naming: Binding<Bool> {
+        Binding(get: { model.renaming != nil }, set: { if !$0 { model.cancelRenaming() } })
     }
 
     /// Back to where the person was before the note; nothing of it goes on playing.

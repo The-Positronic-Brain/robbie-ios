@@ -71,6 +71,16 @@ public struct Uploader: Sendable {
         }
     }
 
+    /// Renames a recording, unless its upload has started. A drain that is about to start one
+    /// is waited for, or waits and sends the new name.
+    public func rename(id: String, title: String?, diarize: Bool?) async -> LocalRename {
+        await store.sending.withLock {
+            guard let note = await row(id) else { return LocalRename.gone }
+            if note.state == .sent, let evidenceId = note.evidenceId { return .sent(evidenceId) }
+            return await store.rename(id: id, title: title, diarize: diarize) ? .renamed : .started
+        }
+    }
+
     private func row(_ id: String) async -> OutboxNote? { await store.all().first { $0.id == id } }
 
     @discardableResult
@@ -106,7 +116,7 @@ public struct Uploader: Sendable {
             return .refused
         }
         do {
-            var session = try await openOrResume(client, note)
+            guard var session = try await openOrResume(client, note) else { return .gone }
             var sessions = 1
             while true {
                 if !Self.hasEnded(session) {
@@ -122,7 +132,8 @@ public struct Uploader: Sendable {
                     await store.markFailure(id: note.id, state: .pending, error: "The server ended the upload. It will be tried again.")
                     return .postponed
                 }
-                session = try await open(client, note)
+                guard let next = try await open(client, note) else { return .gone }
+                session = next
                 sessions += 1
             }
 
@@ -198,7 +209,7 @@ public struct Uploader: Sendable {
 
     /// The stored session if it can still be sent to, else a new one: an expired or aborted
     /// session is not a failure.
-    private func openOrResume(_ client: any UploadApi, _ note: OutboxNote) async throws -> UploadSession {
+    private func openOrResume(_ client: any UploadApi, _ note: OutboxNote) async throws -> UploadSession? {
         if let existing = note.uploadId {
             do {
                 let session = try await client.uploadStatus(uploadId: existing)
@@ -212,21 +223,26 @@ public struct Uploader: Sendable {
         return try await open(client, note)
     }
 
-    private func open(_ client: any UploadApi, _ note: OutboxNote) async throws -> UploadSession {
-        let session = try await client.createUpload(CreateUploadBody(
-            spaceId: note.spaceId,
-            mediaType: note.mediaType,
-            byteSize: note.byteSize,
-            contentHash: note.contentHash,
-            title: note.title,
-            // Zero is "not known".
-            durationMs: note.durationMs > 0 ? note.durationMs : nil,
-            missionId: note.missionId,
-            diarize: note.diarize ? true : nil,
-            occurredAt: isoInstant(millis: note.recordedAtEpochMs)
-        ))
-        await store.markSession(id: note.id, uploadId: session.uploadId)
-        return session
+    /// Nil when the recording has been deleted. Under the gate, so that the name and voices sent
+    /// are the ones on the row, and a rename either comes first or finds the upload started.
+    private func open(_ client: any UploadApi, _ queued: OutboxNote) async throws -> UploadSession? {
+        try await store.sending.withLock { () async throws -> UploadSession? in
+            guard let note = await row(queued.id) else { return nil }
+            let session = try await client.createUpload(CreateUploadBody(
+                spaceId: note.spaceId,
+                mediaType: note.mediaType,
+                byteSize: note.byteSize,
+                contentHash: note.contentHash,
+                title: note.title,
+                // Zero is "not known".
+                durationMs: note.durationMs > 0 ? note.durationMs : nil,
+                missionId: note.missionId,
+                diarize: note.diarize ? true : nil,
+                occurredAt: isoInstant(millis: note.recordedAtEpochMs)
+            ))
+            await store.markSession(id: note.id, uploadId: session.uploadId)
+            return session
+        }
     }
 
     /// The server holds it: once that is saved the file goes, and the row stays until the

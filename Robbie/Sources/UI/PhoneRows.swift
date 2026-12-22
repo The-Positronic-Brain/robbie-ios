@@ -135,11 +135,18 @@ struct QueuedRow: View {
             if held {
                 ChooseSpaceButton { model.chooseForRecording(note.id, spaceId: $0) }
             }
+            actions
+        }
+    }
+
+    private var actions: some View {
+        FlowLayout(spacing: 16) {
+            if model.mayRename(note) {
+                RowButton(title: "Rename") { model.askRenameRecording(note.id) }
+            }
             if refused {
-                FlowLayout(spacing: 16) {
-                    RowButton(title: "Send again") { model.sendAgain(note.id) }
-                    RowButton(title: "Discard this recording") { model.discard(note) }
-                }
+                RowButton(title: "Send again") { model.sendAgain(note.id) }
+                RowButton(title: "Discard this recording") { model.discard(note) }
             } else if note.state != .sent {
                 RowButton(title: "Delete this recording", danger: true) {
                     model.askDeleteUnsent(note.id, kind: noteKindAudio, spaceId: note.spaceId)
@@ -196,6 +203,9 @@ struct PendingCommandRow: View {
     @ViewBuilder private var actions: some View {
         if held {
             ChooseSpaceButton { model.chooseForCommand(command.id, spaceId: $0) }
+        }
+        if command.awaitsSubmission {
+            RowButton(title: "Rename") { model.askRenameWritten(command.id) }
         }
         if command.commandType == "capture.create" && command.state == .pending {
             RowButton(title: "Delete note", danger: true) {

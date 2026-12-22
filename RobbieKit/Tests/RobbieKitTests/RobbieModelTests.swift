@@ -45,6 +45,7 @@ final class RobbieModelTests: XCTestCase {
             }
             if offline { throw URLError(.notConnectedToInternet) }
             if revoked { return (401, #"{"title":"Unauthorized","status":401}"#) }
+            if request.method == "PATCH" { return (404, "{}") }
             if request.path == "/v1/me" { return (200, spacesBody) }
             return (200, #"{"items":[]}"#)
         }
@@ -187,6 +188,120 @@ final class RobbieModelTests: XCTestCase {
         XCTAssertEqual(rows.map(\.id), ["old"])
         XCTAssertEqual(rows.first?.accountId, "ines")
         XCTAssertEqual(model.queued.map(\.id), ["old"])
+    }
+
+    /// A server with the rename route, answering it as given.
+    private func renaming(_ answer: (Int, String) = (200, #"{"title":"Gate","title_is_auto":false}"#)) {
+        let note = #"{"id":"ev-1","space_id":"ines-private","kind":"text","title":"Old","title_is_auto":true,"#
+            + #""captured_at":"2026-01-01T10:00:00.000Z","ingest_state":"parsed"}"#
+        server.handler.value = { request in
+            let session = #"{"device_id":"device-1","organization_id":"org-1","access_token":"t1","expires_in":3600}"#
+            switch (request.method, request.path) {
+            case (_, "/v1/devices/enroll"), (_, "/v1/devices/tokens"): return (200, session)
+            case (_, "/v1/devices/challenges"): return (200, #"{"nonce":"n","expires_in":60}"#)
+            case (_, "/v1/me"): return (200, spacesBody)
+            case ("PATCH", "/v1/evidence/-"): return (400, #"{"title":"Validation Failed","status":400}"#)
+            case ("PATCH", "/v1/evidence/ev-1"): return answer
+            case ("GET", "/v1/notes"): return (200, #"{"items":[\#(note)],"total":1}"#)
+            default: return (200, #"{"items":[]}"#)
+            }
+        }
+    }
+
+    private func patched() throws -> JSONValue {
+        let request = try XCTUnwrap(server.requests("/v1/evidence/ev-1").last { $0.method == "PATCH" })
+        return try JSONDecoder().decode(JSONValue.self, from: request.body)
+    }
+
+    func testAServerWithoutRenamingOffersNone() async {
+        let model = await paired()
+        model.loadRenameRoute()
+        await model.settle()
+        XCTAssertFalse(model.canRename)
+        XCTAssertFalse(model.mayRename(spaceId: "ines-private"))
+    }
+
+    func testANoteIsRenamedOnTheServerAndOnTheScreen() async throws {
+        renaming()
+        let model = await paired()
+        model.loadRenameRoute()
+        await model.settle()
+        XCTAssertTrue(model.mayRename(spaceId: "ines-private"))
+        XCTAssertFalse(model.mayRename(spaceId: "somebody-elses"))
+        model.askRename("ev-1", title: "Old", auto: true)
+        XCTAssertEqual(model.renaming?.current, "Old")
+        model.saveName("  Gate ")
+        await model.settle()
+        XCTAssertNil(model.renaming)
+        XCTAssertEqual(try patched(), .object(["title": .string("Gate")]))
+    }
+
+    func testAnEmptiedNameAsksForTheAutomaticOne() async throws {
+        renaming((200, #"{"title":null,"title_is_auto":false}"#))
+        let model = await paired()
+        model.askRename("ev-1", title: "Gate", auto: false)
+        model.saveName("")
+        await model.settle()
+        XCTAssertEqual(try patched(), .object(["title": .null]))
+    }
+
+    func testAnUnchangedNameIsNotSent() async {
+        renaming()
+        let model = await paired()
+        model.askRename("ev-1", title: "Old", auto: true)
+        model.saveName("Old")
+        await model.settle()
+        XCTAssertNil(model.renaming)
+        XCTAssertTrue(server.requests("/v1/evidence/ev-1").isEmpty)
+    }
+
+    func testAFailedRenameKeepsTheDialogAndSaysWhy() async {
+        renaming((403, #"{"title":"Forbidden","status":403}"#))
+        let model = await paired()
+        model.askRename("ev-1", title: "Old", auto: false)
+        model.saveName("Gate")
+        await model.settle()
+        XCTAssertEqual(model.renaming?.problem, "You may read this note but not rename it.")
+        XCTAssertEqual(model.renaming?.busy, false)
+        model.cancelRenaming()
+        XCTAssertNil(model.renaming)
+    }
+
+    func testAWrittenNoteStillOnThePhoneIsRenamedThere() async throws {
+        let core = core()
+        let model = RobbieModel(core: core)
+        model.pair(baseUrl: "https://brain.example/", code: "code", deviceName: "")
+        await model.settle()
+        answering(offline: true)
+        let note = textCaptureCommand(spaceId: "ines-private", text: "The gate is shut.", title: nil)
+        try await core.commands.insert(note.owned(by: "ines"))
+        model.askRenameWritten(note.id)
+        await model.settle()
+        XCTAssertEqual(model.renaming?.target, .written(note.id))
+        XCTAssertNil(model.renaming?.severalVoices)
+        model.saveName("Gate")
+        await model.settle()
+        XCTAssertNil(model.renaming)
+        let row = await core.commands.all().first
+        XCTAssertEqual(row?.payload["title"]?.content, "Gate")
+    }
+
+    func testARecordingStillOnThePhoneTakesANewNameAndVoices() async throws {
+        let core = core()
+        let model = RobbieModel(core: core)
+        try await core.outbox.insert(OutboxNote(
+            id: "n1", fileName: "n1.m4a", mediaType: "audio/mp4", byteSize: 4, contentHash: "h", durationMs: 10,
+            spaceId: "ines-private", recordedAtEpochMs: 1
+        ))
+        model.askRenameRecording("n1")
+        await model.settle()
+        XCTAssertEqual(model.renaming?.severalVoices, false)
+        model.saveName("", severalVoices: true)
+        await model.settle()
+        XCTAssertNil(model.renaming)
+        let row = await core.outbox.all().first
+        XCTAssertEqual(row?.diarize, true)
+        XCTAssertNil(row?.title)
     }
 
     /// A written note on the home list, with the given answers about deleting it.

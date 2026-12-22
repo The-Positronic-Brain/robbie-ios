@@ -52,7 +52,8 @@ final class DemoBrain: @unchecked Sendable {
         // A recording cannot be sent here, so one stays waiting on the phone.
         if parts.count >= 2 && parts[1] == "uploads" { throw URLError(.notConnectedToInternet) }
         let body = locked { answer(method, Array(parts.dropFirst()), values, request.httpBody) }
-        let status = body == nil ? 404 : 200
+        // The question whether there is a rename route: `-` is no note's id.
+        let status = method == "PATCH" && url.path.hasSuffix("/evidence/-") ? 400 : body == nil ? 404 : 200
         guard let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil) else {
             throw URLError(.badServerResponse)
         }
@@ -76,6 +77,10 @@ final class DemoBrain: @unchecked Sendable {
             if method == "DELETE" && path.count == 2 {
                 deleted.insert(path[1])
                 return Data("{}".utf8)
+            }
+            if method == "PATCH" && path.count == 2 {
+                let asked = body.flatMap { try? JSONDecoder().decode(NoteName.self, from: $0) }
+                return json(NoteName(title: asked?.title))
             }
             return evidence(path)
         case "mission-suggestions": return json(MissionSuggestionList(items: waiting.filter { seen($0.spaceId) }))

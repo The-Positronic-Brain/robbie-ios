@@ -44,6 +44,11 @@ public struct PendingCommand: Codable, Sendable, Identifiable, Equatable {
     /// The words the decision was about, to name it by if refused. Never sent.
     public var subject: String?
 
+    /// A written note that has not left the phone, so what it says can still change.
+    public var awaitsSubmission: Bool {
+        commandType == "capture.create" && state == .pending && attempts == 0
+    }
+
     public init(
         id: String = UUID().uuidString.lowercased(),
         spaceId: String,
@@ -241,6 +246,28 @@ public actor CommandStore {
     public func setListed(id: String) { update(id) { $0.listed = true } }
     public func claim(id: String, accountId: String) { update(id) { $0.accountId = accountId } }
     public func setSpace(id: String, spaceId: String) { update(id) { $0.spaceId = spaceId } }
+
+    /// The title of a written note that has never been submitted. Callers hold `sending`.
+    @discardableResult
+    public func rename(id: String, title: String?) -> Bool {
+        guard let command = all().first(where: { $0.id == id }), command.awaitsSubmission,
+              case .object(var payload) = command.payload else { return false }
+        payload["title"] = title.map(JSONValue.string)
+        update(id) {
+            $0.payload = .object(payload)
+            $0.payloadHash = hashPayload($0.payload)
+        }
+        return true
+    }
+
+    public func setName(evidenceId: String, title: String?) {
+        for command in all() where command.evidenceId == evidenceId {
+            guard command.commandType == "capture.create", case .object(var payload) = command.payload else { continue }
+            payload["title"] = title.map(JSONValue.string)
+            // Only what is shown: it has been sent, and is never sent again.
+            if command.state == .sent { update(command.id) { $0.payload = .object(payload) } }
+        }
+    }
 
     public func delete(id: String) {
         open()

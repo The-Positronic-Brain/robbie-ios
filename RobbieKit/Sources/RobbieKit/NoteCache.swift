@@ -157,6 +157,15 @@ public actor NoteCache {
         save()
     }
 
+    public func rename(account: String, id: String, to name: NoteName) {
+        guard readable() else { return }
+        contents.items[account]?[id]?.item.title = name.title
+        contents.items[account]?[id]?.item.titleIsAuto = name.titleIsAuto
+        contents.items[account]?[id]?.detail?.title = name.title
+        contents.items[account]?[id]?.detail?.titleIsAuto = name.titleIsAuto
+        save()
+    }
+
     public func forgetNote(account: String, id: String) {
         contents.items[account]?.removeValue(forKey: id)
         contents.notes.removeValue(forKey: id)

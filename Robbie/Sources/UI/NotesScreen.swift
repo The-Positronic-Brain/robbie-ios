@@ -34,9 +34,11 @@ struct NotesScreen: View {
             .scrollDismissesKeyboard(.interactively)
         }
         .background(Theme.background)
+        // Before the dock, so that a message never covers the record button.
+        .robbieSnackbar()
         .safeAreaInset(edge: .bottom, spacing: 0) { CaptureDock() }
         .toolbar(.hidden, for: .navigationBar)
-        .robbieSnackbar()
+        .task(id: services.networkReturns) { model.loadRenameRoute() }
         .modifier(RecordingAlerts())
     }
 

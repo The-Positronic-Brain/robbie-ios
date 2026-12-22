@@ -1,4 +1,5 @@
 import AVFoundation
+import Foundation
 import Observation
 import RobbieKit
 
@@ -10,7 +11,7 @@ import RobbieKit
 @Observable
 final class RecordingController {
 
-    /// Typed on the home screen while recording; kept however the recording ends.
+    /// Typed and chosen on the home screen; kept however the recording ends, then cleared.
     var title = "" { didSet { describe() } }
     var diarize = false { didSet { describe() } }
     private(set) var elapsedMs: Int64 = 0
@@ -37,7 +38,7 @@ final class RecordingController {
         model.capture.phase == .starting || model.capture.phase == .recording
     }
 
-    /// The home screen's button. A title and the voices switch go with the stop.
+    /// The home screen's button. The title and the voices choice go with the stop.
     func toggle() {
         let stopping = recording
         model.capture.tap(title: title, diarize: diarize) { start(nil) }
@@ -47,7 +48,7 @@ final class RecordingController {
         }
     }
 
-    /// A mission screen's button. Stopping there keeps what was typed on the home screen.
+    /// A mission screen's button.
     func toggle(missionId: String, spaceId: String) {
         if recording {
             model.capture.stop()
@@ -73,6 +74,8 @@ final class RecordingController {
     private func start(_ mission: (id: String, spaceId: String)?) {
         guard model.requestCapture(mission: mission) != nil else { return }
         notice = nil
+        // Chosen before the tap.
+        describe()
         switch AVAudioApplication.shared.recordPermission {
         case .granted:
             begin()
@@ -127,6 +130,8 @@ final class RecordingController {
     }
 
     private func ended() {
+        title = ""
+        diarize = false
         microphone = nil
         elapsedMs = 0
         level = 0
@@ -146,6 +151,16 @@ final class RecordingController {
         ticker?.cancel()
         notice = why
     }
+
+    #if DEBUG
+    /// The recording panel as it looks, with no microphone, for screenshots.
+    func demo() {
+        guard model.requestCapture() != nil else { return }
+        model.capture.begin(SilentMicrophone())
+        elapsedMs = 42_000
+        history = (0..<48).map { Double(($0 * 7) % 11) / 14 }
+    }
+    #endif
 
     private func observe() {
         let center = NotificationCenter.default
@@ -183,3 +198,10 @@ final class RecordingController {
         cutShort("The microphone was disconnected, so the recording stopped there.")
     }
 }
+
+#if DEBUG
+private final class SilentMicrophone: Microphone {
+    func start(writingTo file: URL) -> Bool { true }
+    func stop() async -> Bool { false }
+}
+#endif

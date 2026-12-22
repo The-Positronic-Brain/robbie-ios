@@ -2,8 +2,8 @@ import RobbieKit
 import SwiftUI
 
 /**
- Where saying something starts: one tap on the orb, in the thumb's reach. Title and "more than
- one person" appear only while recording, so the first tap is never delayed by a form.
+ Where saying something starts: one tap on the orb, in the thumb's reach. Where it goes and who
+ speaks are always in sight above it; neither has to be touched first.
  */
 struct CaptureDock: View {
     @Environment(RobbieModel.self) var model
@@ -20,7 +20,7 @@ struct CaptureDock: View {
     var body: some View {
         VStack(spacing: 6) {
             if recording { RecordingFields() }
-            DestinationChip(destination: destination, locked: recording)
+            chips
                 .padding(.top, 4)
             actions
         }
@@ -34,6 +34,20 @@ struct CaptureDock: View {
                 .shadow(color: .black.opacity(0.18), radius: 10, y: -2)
                 .ignoresSafeArea(edges: .bottom)
         }
+    }
+
+    /// Side by side, or one under the other where large text leaves no room.
+    private var chips: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { chipItems }
+            VStack(spacing: 6) { chipItems }
+        }
+    }
+
+    @ViewBuilder private var chipItems: some View {
+        @Bindable var controller = services.recording
+        DestinationChip(destination: destination, locked: recording)
+        VoicesChip(several: $controller.diarize)
     }
 
     private var actions: some View {
@@ -67,12 +81,31 @@ private struct RecordingFields: View {
                 .padding(10)
                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.outline, lineWidth: 1))
                 .submitLabel(.done)
-            // Off by default: it roughly doubles the server's work and most notes are one voice.
-            Toggle(isOn: $controller.diarize) {
-                Text("More than one person speaking").font(RobbieFont.bodyMedium)
-            }
-            .frame(minHeight: 44)
         }
+    }
+}
+
+/// Who speaks: a switch drawn as a chip. Off after every recording, since telling speakers apart
+/// costs the server about double.
+private struct VoicesChip: View {
+    @Binding var several: Bool
+
+    var body: some View {
+        Button { several.toggle() } label: {
+            HStack(spacing: 8) {
+                LucideIcon(several ? .users : .user, size: 18)
+                Text(several ? "Several voices" : "One voice").font(RobbieFont.labelLarge)
+            }
+            .foregroundStyle(several ? Theme.onPrimary : Theme.onSurface)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 6)
+            .frame(minHeight: 44)
+            .background(Capsule().fill(several ? Theme.primary : Color.clear))
+            .overlay(Capsule().stroke(several ? Theme.primary : Theme.outline, lineWidth: 1))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityRepresentation { Toggle("Several people speaking", isOn: $several) }
     }
 }
 

@@ -75,6 +75,27 @@ final class CaptureSessionTests: XCTestCase {
         XCTAssertEqual(session.phase, .idle)
     }
 
+    func testTheLastQueuedRecordingIsKnownUntilAnotherStarts() async {
+        press("a")
+        await begin(FakeMic())
+        XCTAssertNil(session.filed)
+        session.stop()
+        await session.settle()
+        XCTAssertEqual(session.filed, "a")
+        press("b")
+        XCTAssertNil(session.filed)
+    }
+
+    func testVoicesChosenBeforeTheMicrophoneOpensAreKept() async {
+        press("a")
+        session.describe(title: nil, diarize: true)
+        await begin(FakeMic())
+        session.stop()
+        await session.settle()
+        let row = await store.all().first
+        XCTAssertEqual(row?.diarize, true)
+    }
+
     func testATakeThatCannotBeQueuedIsReportedAndItsAudioKept() async throws {
         // A directory where the manifest goes: every insert throws.
         try FileManager.default.createDirectory(

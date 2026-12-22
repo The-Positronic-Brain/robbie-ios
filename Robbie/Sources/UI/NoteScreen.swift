@@ -35,6 +35,23 @@ struct NoteScreen: View {
         return { model.askDelete(shownId, kind: kind, spaceId: spaceId, routeId: evidenceId) }
     }
 
+    private func renameAction(
+        _ spaceId: String, _ title: String?, _ auto: Bool
+    ) -> (() -> Void)? {
+        if let unsent {
+            let row = unsent.rowId
+            if model.queuedCommands.contains(where: { $0.id == row && $0.awaitsSubmission }) {
+                return { model.askRenameWritten(row) }
+            }
+            if model.queued.contains(where: { $0.id == row && $0.awaitsUpload }) {
+                return { model.askRenameRecording(row) }
+            }
+            return nil
+        }
+        guard let shownId, model.mayRename(spaceId: spaceId) else { return nil }
+        return { model.askRename(shownId, title: title, auto: auto) }
+    }
+
     var body: some View {
         content
             .background(Theme.background)
@@ -52,15 +69,22 @@ struct NoteScreen: View {
 
     @ViewBuilder private var content: some View {
         if let written {
-            WrittenNoteScreen(note: written, onDelete: deleteAction(noteKindText, written.spaceId))
+            WrittenNoteScreen(
+                note: written, onDelete: deleteAction(noteKindText, written.spaceId),
+                onRename: renameAction(written.spaceId, written.title, written.titleIsAuto)
+            )
         } else if let detail = model.open, detail.id == evidenceId {
-            TranscriptScreen(detail: detail, onDelete: deleteAction(noteKindAudio, detail.spaceId))
+            TranscriptScreen(
+                detail: detail, onDelete: deleteAction(noteKindAudio, detail.spaceId),
+                onRename: renameAction(detail.spaceId, detail.title, detail.titleIsAuto)
+            )
         } else {
             LoadingNote(gone: gone)
         }
     }
 
     private func load() async {
+        model.loadRenameRoute()
         // Coming back from a screen opened from this note must not fetch it again.
         if model.open?.id == evidenceId {
             await services.player.load(evidenceId, model: model)

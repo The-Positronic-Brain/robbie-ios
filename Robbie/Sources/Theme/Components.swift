@@ -137,6 +137,16 @@ private struct SnackbarModifier: ViewModifier {
                 }
         } else if errors, let problem = model.error {
             SnackbarBar(text: problem, action: "Dismiss") { model.dismissError() }
+        } else if let recording = model.savedRecording {
+            SnackbarBar(
+                text: "Recording saved.", action: "Name it", perform: { model.nameSavedRecording() },
+                close: { model.dismissSavedRecording() }
+            )
+            .task(id: recording) {
+                do { try await Task.sleep(nanoseconds: 12_000_000_000) } catch { return }
+                // With VoiceOver, finding the button takes longer than any timer.
+                if !UIAccessibility.isVoiceOverRunning { model.dismissSavedRecording() }
+            }
         } else if let message = model.message {
             SnackbarBar(text: message, action: nil, perform: {})
                 .task(id: message) {
@@ -151,6 +161,8 @@ private struct SnackbarBar: View {
     var text: String
     var action: String?
     var perform: () -> Void
+    /// For a bar that can also be put away.
+    var close: (() -> Void)?
 
     var body: some View {
         HStack(spacing: 12) {
@@ -163,6 +175,13 @@ private struct SnackbarBar: View {
                     .font(RobbieFont.labelLarge.weight(.bold))
                     .foregroundStyle(Color.dynamic(0x16C7D9, 0x0E8C99))
                     .frame(minHeight: 44)
+            }
+            if let close {
+                Button(action: close) {
+                    Image(systemName: "xmark").frame(minWidth: 44, minHeight: 44)
+                }
+                .foregroundStyle(Theme.background)
+                .accessibilityLabel("Dismiss")
             }
         }
         .padding(.horizontal, 16)
