@@ -332,7 +332,7 @@ struct NoteMissionsSection: View {
 
     @ViewBuilder private func section(_ view: NoteMissionsView) -> some View {
         let choices = noteMissionChoices(
-            noteId, spaceId: spaceId, answer: view.answer, missions: model.missions,
+            evidenceId: noteId, spaceId: spaceId, answer: view.answer, missions: model.missions,
             decisions: model.pendingView.noteDecisions
         )
         let writable = canWrite(model.spaces, spaceId)

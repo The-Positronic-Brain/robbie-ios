@@ -71,6 +71,7 @@ jobs:
             -project Robbie.xcodeproj -scheme Robbie \
             -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath build \
+            -IDEBuildingContinueBuildingAfterErrors=YES SWIFT_COMPILATION_MODE=wholemodule \
             CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$RUNNER_TEMP/build.log"
       - name: Pictures of every screen
         if: github.ref == 'refs/heads/ios-port'
