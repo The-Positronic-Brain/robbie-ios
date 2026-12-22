@@ -79,6 +79,8 @@ public final class DeviceAuth: Sendable {
     private let onRefused: @Sendable (PairedSession) async -> Void
     /// One refresh at a time: each challenge is single use.
     private let refreshing = AsyncLock()
+    /// One pairing at a time: two would race for the key and the stored session.
+    private let pairing = AsyncLock()
 
     /// `onRefused` hears that the server will not give this device a challenge any more: it
     /// was revoked (or never enrolled).
@@ -108,6 +110,21 @@ public final class DeviceAuth: Sendable {
         baseUrl: String, code: String, deviceName: String,
         beforeStoring: @Sendable () async throws -> Void = {}
     ) async throws -> PairedSession {
+        await pairing.lock()
+        do {
+            let session = try await enroll(baseUrl, code, deviceName, beforeStoring)
+            await pairing.unlock()
+            return session
+        } catch {
+            await pairing.unlock()
+            throw error
+        }
+    }
+
+    private func enroll(
+        _ baseUrl: String, _ code: String, _ deviceName: String,
+        _ beforeStoring: @Sendable () async throws -> Void
+    ) async throws -> PairedSession {
         var normalized = baseUrl.trimmed
         while normalized.hasSuffix("/") { normalized.removeLast() }
         let api = try apiFor(normalized)
@@ -120,8 +137,19 @@ public final class DeviceAuth: Sendable {
             baseUrl: normalized, organizationId: enrolled.organizationId, deviceId: enrolled.deviceId
         )
         try await beforeStoring()
-        try sessions.save(session)
-        try sessions.saveToken(token(from: enrolled))
+        // No refresh of an earlier pairing may write its token beside the new session.
+        await refreshing.lock()
+        do {
+            // Unpairing meanwhile discards the key the server has just been given.
+            guard try key.publicKeyBase64() == publicKey else { throw NoDeviceKey() }
+            sessions.clearToken()
+            try sessions.save(session)
+            try sessions.saveToken(token(from: enrolled))
+            await refreshing.unlock()
+        } catch {
+            await refreshing.unlock()
+            throw error
+        }
         return session
     }
 

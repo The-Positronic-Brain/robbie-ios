@@ -206,7 +206,7 @@ public func localNotes(_ recordings: [OutboxNote], _ commands: [PendingCommand])
             item: NoteListItem(
                 id: sent ? row.evidenceId! : row.id, spaceId: row.spaceId, kind: noteKindAudio,
                 title: row.title, capturedAt: isoInstant(millis: row.recordedAtEpochMs),
-                ingestState: "received", durationMs: row.durationMs, missionId: row.missionId
+                ingestState: "received", durationMs: row.durationMs > 0 ? row.durationMs : nil, missionId: row.missionId
             ),
             sent: sent
         )

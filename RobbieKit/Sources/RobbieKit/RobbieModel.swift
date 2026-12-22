@@ -157,6 +157,7 @@ public final class RobbieModel {
     }
 
     private var pairing: Int64 { core.pairing }
+    private var redeeming = false
 
     private func nowMs() -> Int64 { Int64(ProcessInfo.processInfo.systemUptime * 1000) }
 
@@ -1641,8 +1642,15 @@ public final class RobbieModel {
 
     /// Redeem a code, typed or scanned.
     public func pair(baseUrl: String, code: String, deviceName: String) {
+        // A second code while one is being redeemed would undo it, whichever failed.
+        if redeeming { return }
+        redeeming = true
         let started = pairing
+        // Storing the new pairing ends the old one, which moves the count.
+        let mine = Counter()
+        mine.set(started)
         launch { [self] in
+            defer { redeeming = false }
             if started != pairing { return }
             loading = true
             error = nil
@@ -1651,8 +1659,9 @@ public final class RobbieModel {
                     baseUrl: baseUrl, code: code, deviceName: deviceName.trimmed.isEmpty ? "Phone" : deviceName
                 ) { [core] in
                     await core.forgetPreviousPairing()
+                    mine.set(core.pairing)
                 }
-                guard let client = core.client(), try await core.syncAccount(started, client) != nil else { return }
+                guard let client = core.client(), try await core.syncAccount(mine.value, client) != nil else { return }
                 core.clearRevokedNotice()
                 paired = true
                 loading = false
@@ -1662,7 +1671,7 @@ public final class RobbieModel {
                 core.hooks.scheduleInboxPoll()
                 core.hooks.scheduleUpload()
             } catch {
-                if started != pairing { return }
+                if mine.value != pairing { return }
                 let words = error.localizedDescription
                 core.invalidatePairing()
                 core.deviceAuth.unpair()

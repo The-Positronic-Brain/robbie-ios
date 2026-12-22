@@ -85,6 +85,39 @@ final class RobbieModelTests: XCTestCase {
         XCTAssertNotNil(model.error)
     }
 
+    func testAClientNeverSendsAnotherPairingsTokenToItsServer() async throws {
+        let core = core()
+        sessions.saveToken(CachedToken(value: "first", expiresAtEpochMs: .max))
+        sessions.save(PairedSession(baseUrl: "https://one.example", organizationId: "org-1", deviceId: "d1"))
+        let client = try XCTUnwrap(core.client())
+
+        // Paired with another server, seen before anyone said the pairing had ended.
+        sessions.save(PairedSession(baseUrl: "https://two.example", organizationId: "org-2", deviceId: "d2"))
+        sessions.saveToken(CachedToken(value: "second", expiresAtEpochMs: .max))
+        do {
+            _ = try await client.me()
+            XCTFail("the old client still works")
+        } catch {}
+        XCTAssertTrue(server.seen.value.isEmpty)
+    }
+
+    func testForgettingAPreviousPairingEndsIt() async {
+        let core = core()
+        let before = core.pairing
+        await core.forgetPreviousPairing()
+        XCTAssertFalse(core.holds(before))
+    }
+
+    func testASecondPairingAskedDuringTheFirstIsIgnored() async {
+        let model = RobbieModel(core: core())
+        model.pair(baseUrl: "https://brain.example", code: "one", deviceName: "Phone")
+        model.pair(baseUrl: "https://brain.example", code: "two", deviceName: "Phone")
+        await model.settle()
+        XCTAssertEqual(server.requests("/v1/devices/enroll").count, 1)
+        XCTAssertTrue(model.paired)
+        XCTAssertFalse(model.loading)
+    }
+
     func testAnExpiredTokenIsRenewedByChallengeOnce() async {
         _ = await paired()
         sessions.clearToken()

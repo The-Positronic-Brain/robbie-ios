@@ -20,6 +20,11 @@ private actor FakeAuthApi: DeviceAuthApi {
     private(set) var tokens = 0
     private(set) var lastSignature: String?
     private var beforeAnswering: (@Sendable () -> Void)?
+    private var enrolling = 0
+    private(set) var mostEnrollingAtOnce = 0
+    private var whileEnrolling: (@Sendable () -> Void)?
+
+    func duringEnrollment(_ body: @escaping @Sendable () -> Void) { whileEnrolling = body }
 
     func set(enrollFails: BrainError? = nil, challengeFails: BrainError? = nil, nonce: String = "NONCE-1") {
         self.enrollFails = enrollFails
@@ -29,8 +34,13 @@ private actor FakeAuthApi: DeviceAuthApi {
 
     func during(_ body: @escaping @Sendable () -> Void) { beforeAnswering = body }
 
-    func enroll(_ body: EnrollDeviceBody) throws -> DeviceSession {
+    func enroll(_ body: EnrollDeviceBody) async throws -> DeviceSession {
         lastEnrollment = body
+        enrolling += 1
+        mostEnrollingAtOnce = max(mostEnrollingAtOnce, enrolling)
+        try? await Task.sleep(nanoseconds: 20_000_000)
+        enrolling -= 1
+        whileEnrolling?()
         if let enrollFails { throw enrollFails }
         return DeviceSession(deviceId: "device-1", organizationId: "org-1", accessToken: "token-from-enroll", expiresIn: 3600)
     }
@@ -48,6 +58,21 @@ private actor FakeAuthApi: DeviceAuthApi {
         beforeAnswering?()
         return DeviceSession(deviceId: body.deviceId, organizationId: "org-1", accessToken: "token-\(tokens)", expiresIn: 3600)
     }
+}
+
+private final class SpyStore: SessionStore, @unchecked Sendable {
+    private let held: InMemorySessionStore
+    let tokenAtSave = Box<[String?]>([])
+    init(_ held: InMemorySessionStore) { self.held = held }
+    func load() -> PairedSession? { held.load() }
+    func save(_ session: PairedSession) {
+        held.save(session)
+        tokenAtSave.change { $0.append(held.token()?.value) }
+    }
+    func token() -> CachedToken? { held.token() }
+    func saveToken(_ token: CachedToken) { held.saveToken(token) }
+    func clearToken() { held.clearToken() }
+    func clear() { held.clear() }
 }
 
 final class DeviceAuthTests: XCTestCase {
@@ -84,6 +109,40 @@ final class DeviceAuthTests: XCTestCase {
         _ = try? await auth(store, api).pair(baseUrl: "http://brain:8080", code: "wrong", deviceName: "Phone")
         XCTAssertNil(store.load())
         XCTAssertNil(store.token())
+    }
+
+    func testTwoPairingsDoNotRunAtOnce() async throws {
+        let store = InMemorySessionStore(), api = FakeAuthApi()
+        let device = auth(store, api, key: InMemorySigningKey())
+        async let first = device.pair(baseUrl: "http://brain:8080", code: "one", deviceName: "Phone")
+        async let second = device.pair(baseUrl: "http://brain:8080", code: "two", deviceName: "Phone")
+        _ = try await (first, second)
+        let most = await api.mostEnrollingAtOnce
+        XCTAssertEqual(most, 1)
+    }
+
+    func testAPairingWhoseKeyWasReplacedMeanwhileStoresNothing() async {
+        let store = InMemorySessionStore(), api = FakeAuthApi(), key = InMemorySigningKey()
+        await api.duringEnrollment {
+            key.discard()
+            _ = try? key.ensure()
+        }
+        do {
+            try await auth(store, api, key: key).pair(baseUrl: "http://brain:8080", code: "abc", deviceName: "Phone")
+            XCTFail("paired with a key that is not the stored one")
+        } catch {}
+        XCTAssertNil(store.load())
+        XCTAssertNil(store.token())
+    }
+
+    func testAnEarlierTokenIsNeverHeldBesideANewPairing() async throws {
+        let store = SpyStore(InMemorySessionStore(
+            session: PairedSession(baseUrl: "http://old:8080", organizationId: "org-0", deviceId: "device-0"),
+            token: CachedToken(value: "old-token", expiresAtEpochMs: 10_000_000)
+        ))
+        let device = DeviceAuth(sessions: store, key: InMemorySigningKey(), apiFor: { _ in FakeAuthApi() })
+        try await device.pair(baseUrl: "http://brain:8080", code: "abc", deviceName: "Phone")
+        XCTAssertEqual(store.tokenAtSave.value, [nil])
     }
 
     func testACachedTokenIsUsedWithoutTheNetwork() async throws {
