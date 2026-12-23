@@ -1,0 +1,21 @@
+Simulator: 5BE88E82-DDE6-4997-8300-42700B0FD914 iPhone-17-Pro-Max
+correct-last (light): caret=(326,581 2x21) visible=(26,582 388x20) keyboard=true onTop=true CARET-VISIBLE=yes
+correct-long (light): caret=(102,581 2x21) visible=(26,382 388x219) keyboard=true onTop=true CARET-VISIBLE=yes
+write-long (light): caret=(95,470 2x23) visible=(24,252 392x249) keyboard=true onTop=true CARET-VISIBLE=yes
+write-long-ax (light): caret=(223,539 2x63) visible=(24,362 392x249) keyboard=true onTop=true CARET-VISIBLE=yes
+new-mission-typing (light): caret=(98,439 2x23) visible=(32,396 376x66) keyboard=true onTop=true CARET-VISIBLE=yes
+answer (light): caret=(112,527 2x23) visible=(42,528 304x22) keyboard=true onTop=true CARET-VISIBLE=yes
+cite (light): caret=(372,190 2x23) visible=(40,191 360x22) keyboard=true onTop=true CARET-VISIBLE=yes
+withdraw (light): caret=(106,529 1x22) visible=(38,530 362x21) keyboard=true onTop=true CARET-VISIBLE=yes
+pairing-code (light): caret=(87,581 2x22) visible=(0,62 440x549) keyboard=true onTop=true CARET-VISIBLE=yes
+name-voices (light): caret=(56,236 2x22) visible=(0,136 440x475) keyboard=true onTop=true CARET-VISIBLE=yes
+correct-last (dark): caret=(326,581 2x21) visible=(26,582 388x20) keyboard=true onTop=true CARET-VISIBLE=yes
+correct-long (dark): caret=(102,581 2x21) visible=(26,382 388x219) keyboard=true onTop=true CARET-VISIBLE=yes
+write-long (dark): caret=(95,470 2x23) visible=(24,252 392x249) keyboard=true onTop=true CARET-VISIBLE=yes
+write-long-ax (dark): caret=(223,539 2x63) visible=(24,362 392x249) keyboard=true onTop=true CARET-VISIBLE=yes
+new-mission-typing (dark): caret=(98,439 2x23) visible=(32,396 376x66) keyboard=true onTop=true CARET-VISIBLE=yes
+answer (dark): caret=(112,527 2x23) visible=(42,528 304x22) keyboard=true onTop=true CARET-VISIBLE=yes
+cite (dark): caret=(372,190 2x23) visible=(40,191 360x22) keyboard=true onTop=true CARET-VISIBLE=yes
+withdraw (dark): caret=(106,529 1x22) visible=(38,530 362x21) keyboard=true onTop=true CARET-VISIBLE=yes
+pairing-code (dark): caret=(87,581 2x22) visible=(0,62 440x549) keyboard=true onTop=true CARET-VISIBLE=yes
+name-voices (dark): caret=(56,236 2x22) visible=(0,136 440x475) keyboard=true onTop=true CARET-VISIBLE=yes
