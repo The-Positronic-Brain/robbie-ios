@@ -188,7 +188,7 @@ struct GraphSearchBar: View {
             HStack(spacing: 10) {
                 KindBadge(node: node, size: 28)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(truncateLabel(node.label, 70)).font(RobbieFont.bodyMedium).lineLimit(1)
+                    Text(truncateLabel(spokenVoices(node.label), 70)).font(RobbieFont.bodyMedium).lineLimit(1)
                     Text(nodeSubtitle(index, node))
                         .font(RobbieFont.labelSmall)
                         .foregroundStyle(Theme.onSurfaceVariant)
@@ -234,7 +234,7 @@ struct GraphList: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(subtitle).font(RobbieFont.labelSmall).foregroundStyle(Theme.onSurfaceVariant)
                     SpaceTag(spaceId: node.spaceId)
-                    Text(node.label).font(RobbieFont.bodyMedium).lineLimit(3).multilineTextAlignment(.leading)
+                    Text(spokenVoices(node.label)).font(RobbieFont.bodyMedium).lineLimit(3).multilineTextAlignment(.leading)
                 }
                 Spacer(minLength: 0)
             }
@@ -245,7 +245,7 @@ struct GraphList: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(truncateLabel(node.label, 140)). \(subtitle)")
+        .accessibilityLabel("\(truncateLabel(spokenVoices(node.label), 140)). \(subtitle)")
     }
 }
 
@@ -306,7 +306,7 @@ struct GraphDetails: View {
     private var content: some View {
         VStack(alignment: .leading, spacing: 8) {
             head
-            Text(node.label).font(RobbieFont.titleMedium)
+            Text(spokenVoices(node.label)).font(RobbieFont.titleMedium)
             SpaceTag(spaceId: node.spaceId)
             if !meta.isEmpty {
                 Text(meta).font(RobbieFont.bodySmall).foregroundStyle(Theme.onSurfaceVariant)
@@ -412,7 +412,7 @@ struct GraphDetails: View {
                     Text(graphEdgeCaption(item.edge, outgoing: item.outgoing))
                         .font(RobbieFont.labelSmall.weight(danger ? .bold : .medium))
                         .foregroundStyle(danger ? GraphColors.danger : Theme.onSurfaceVariant)
-                    Text(item.other.label).font(RobbieFont.bodyMedium).lineLimit(3).multilineTextAlignment(.leading)
+                    Text(spokenVoices(item.other.label)).font(RobbieFont.bodyMedium).lineLimit(3).multilineTextAlignment(.leading)
                 }
                 Spacer(minLength: 0)
             }

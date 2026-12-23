@@ -54,7 +54,7 @@ struct GraphScreen: View {
         .onChange(of: listMode) { scene.listMode = listMode }
         .onChange(of: reduceMotion) { scene.reduceMotion = reduceMotion }
         .sheet(item: $withdrawing) { belief in
-            WithdrawSheet(statement: belief.statement) { model.withdrawBelief(belief, reason: $0) }
+            WithdrawSheet(statement: spokenVoices(belief.statement)) { model.withdrawBelief(belief, reason: $0) }
         }
     }
 

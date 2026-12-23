@@ -305,7 +305,7 @@ public func reasonText(_ reason: SuggestionReason) -> String {
     case "entity": return "Mentions \(reason.entity?.name ?? words), which the mission is about."
     case "name": return words.isEmpty ? "Says the mission's name." : "Says \(words), the mission's name or close to it."
     case "topic":
-        let claim = reason.claim.map { ", as in the accepted claim “\($0.statement)”" } ?? ""
+        let claim = reason.claim.map { ", as in the accepted claim “\(spokenVoices($0.statement))”" } ?? ""
         return words.isEmpty ? "Talks about the same thing\(claim)." : "Talks about \(words)\(claim)."
     case "wording": return words.isEmpty ? "Uses similar words." : "Shares the words \(words)."
     default: return "Looks related."

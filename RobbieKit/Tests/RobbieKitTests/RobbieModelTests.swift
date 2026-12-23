@@ -127,6 +127,42 @@ final class RobbieModelTests: XCTestCase {
         XCTAssertEqual(server.requests("/v1/devices/challenges").count, 1)
     }
 
+    func testASecondNamingWhileTheFirstWaitsLosesNeither() async throws {
+        let core = core()
+        let model = RobbieModel(core: core)
+        await model.start()
+        model.pair(baseUrl: "https://brain.example/", code: "code", deviceName: "")
+        await model.settle()
+        let note = #"""
+            {"id":"n1","space_id":"ines-private","ingest_state":"available","created_at":"2026-01-01T00:00:00Z",
+             "transcript":[{"id":"a","ordinal":1,"content":"one","speaker":"speaker_1"},
+                           {"id":"b","ordinal":2,"content":"two","speaker":"speaker_2"}]}
+            """#
+        server.handler.value = { request in
+            if request.path == "/v1/evidence/n1/audio" { return (200, note) }
+            if request.path == "/v1/me" { return (200, spacesBody) }
+            if request.method == "POST" { throw URLError(.notConnectedToInternet) }
+            return (200, #"{"items":[]}"#)
+        }
+        model.open("n1")
+        await model.settle()
+        let results = Box<[String?]>([])
+        for names in [["speaker_1": "Ines"], ["speaker_2": "Lucia"]] {
+            model.saveVoiceNames("n1", names: names) { failure in results.change { $0.append(failure) } }
+            await model.settle()
+        }
+        XCTAssertEqual(results.value, [nil, nil])
+        let waiting = await core.commands.pending()
+        XCTAssertEqual(waiting.map(\.commandType), ["transcript.correct", "transcript.correct"])
+        XCTAssertEqual(model.open?.transcript.map(\.speaker), ["Ines", "Lucia"])
+
+        // Opened again from a server that has neither yet.
+        model.closeDetail()
+        model.open("n1")
+        await model.settle()
+        XCTAssertEqual(model.open?.transcript.map(\.speaker), ["Ines", "Lucia"])
+    }
+
     func testANoteWrittenOfflineWaitsAndIsSentLater() async {
         let model = await paired()
         answering(offline: true)

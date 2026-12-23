@@ -252,7 +252,7 @@ private struct MapPainter {
         for item in likely {
             let id = item.node.id
             let lit = around?.contains(id) ?? true
-            let words = truncateLabel(item.node.label, id == selected ? 40 : 24)
+            let words = truncateLabel(spokenVoices(item.node.label), id == selected ? 40 : 24)
             let text = context.resolve(
                 label(words).foregroundStyle(lit ? Theme.onSurface : Theme.onSurfaceVariant)
             )

@@ -12,6 +12,7 @@ private let claimTypes = ["fact", "preference", "constraint", "assumption", "def
 struct TranscriptScreen: View {
     @Environment(AppServices.self) var services
     @Environment(RobbieModel.self) var model
+    @Environment(Router.self) var router
     @Environment(\.dynamicTypeSize) var typeSize
     var detail: AudioEvidenceDetail
     /// Nil where the note cannot be deleted.
@@ -23,6 +24,7 @@ struct TranscriptScreen: View {
     @State var drafts: [String: TranscriptEdit] = [:]
     @State var selected: String?
     @State var citing: TranscriptSegment?
+    @State var naming: NamingAsk?
     @State var confirmDiscard = false
 
     private var changed: Int { editing ? transcriptPatches(detail.transcript, drafts).count : 0 }
@@ -47,10 +49,12 @@ struct TranscriptScreen: View {
                 lines
             }
         }
+        .task { await nameIfAsked() }
         #if DEBUG
         .task {
             if DemoLaunch.startsCorrecting && !detail.transcript.isEmpty { startEditing() }
             if DemoLaunch.startsCiting { citing = detail.transcript.last }
+            if DemoLaunch.startsNaming { naming = NamingAsk(label: nil) }
         }
         #endif
         .navigationTitle("Note")
@@ -60,6 +64,9 @@ struct TranscriptScreen: View {
         .sheet(item: $citing) { line in
             CiteSheet(line: line)
         }
+        .sheet(item: $naming) { asked in
+            NameVoicesSheet(evidenceId: detail.id, focus: asked.label)
+        }
         .alert("Discard your corrections?", isPresented: $confirmDiscard) {
             Button("Discard", role: .destructive) { editing = false }
             Button("Keep editing", role: .cancel) {}
@@ -68,6 +75,15 @@ struct TranscriptScreen: View {
                 ? "One line has been changed and not saved."
                 : "\(changed) lines have been changed and not saved.")
         }
+    }
+
+    /// Asked for from another screen: the sheet comes up after this one has been pushed, since
+    /// one presented during the push may be dropped.
+    private func nameIfAsked() async {
+        guard router.namingNote == detail.id else { return }
+        do { try await Task.sleep(nanoseconds: 600_000_000) } catch { return }
+        router.namingNote = nil
+        if !detail.transcript.isEmpty { naming = NamingAsk(label: nil) }
     }
 
     private var heading: some View {
@@ -163,6 +179,9 @@ struct TranscriptScreen: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 4) {
                     if noticesScroll { notices }
+                    if !editing && hasUnnamedVoice(detail.transcript) {
+                        NameVoicesCard { naming = NamingAsk(label: nil) }
+                    }
                     if !editing { NoteMissionsSection(noteId: detail.id, spaceId: detail.spaceId) }
                     ForEach(detail.transcript) { line in row(line).id(line.id) }
                     if !editing, let onDelete { DeleteNoteButton(action: onDelete) }
@@ -183,13 +202,14 @@ struct TranscriptScreen: View {
     @ViewBuilder private func row(_ line: TranscriptSegment) -> some View {
         if editing {
             EditableLine(
-                line: line, draft: draft(line),
+                line: line, draft: draft(line), voices: detail.transcript,
                 showSpeaker: detail.transcript.contains { $0.speaker != nil }
             )
         } else {
             ReadableLine(
                 line: line, speaking: line.id == currentLine, selected: line.id == selected,
-                onTap: { tap(line) }, onCite: { citing = line }
+                onTap: { tap(line) }, onCite: { citing = line },
+                onName: { naming = NamingAsk(label: line.speaker) }
             )
         }
     }
@@ -259,11 +279,13 @@ private struct PlayerBar: View {
 }
 
 private struct ReadableLine: View {
+    @Environment(\.dynamicTypeSize) var typeSize
     var line: TranscriptSegment
     var speaking: Bool
     var selected: Bool
     var onTap: () -> Void
     var onCite: () -> Void
+    var onName: () -> Void
 
     private var background: Color {
         speaking ? Theme.primaryContainer : selected ? Theme.surfaceVariant : .clear
@@ -271,7 +293,11 @@ private struct ReadableLine: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Button(action: onTap) { words }.buttonStyle(.plain)
+            // Above the words in the order of touch too: its target reaches a little over them.
+            head.zIndex(1)
+            Button(action: onTap) { words }
+                .buttonStyle(.plain)
+                .accessibilityLabel(spoken)
             // One tap deeper than reading, so that hearing a line again never opens a form.
             if selected {
                 Button("Cite this line", action: onCite)
@@ -285,38 +311,79 @@ private struct ReadableLine: View {
         .background(background, in: RoundedRectangle(cornerRadius: 8))
     }
 
-    private var words: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 8) {
-                Text(formatDuration(Int64(line.startMs ?? 0)))
-                    .font(RobbieFont.labelSmall.monospacedDigit())
-                    .foregroundStyle(Theme.onSurfaceVariant)
-                if let speaker = line.speaker {
-                    Text(speaker.replacingOccurrences(of: "speaker_", with: "Voice "))
-                        .font(RobbieFont.labelSmall.weight(.semibold))
-                        .foregroundStyle(Theme.primary)
-                }
-                if line.corrected {
-                    // This line is a person's reading, not a machine's (§3.4).
-                    Text("corrected").font(RobbieFont.labelSmall).foregroundStyle(Theme.humanAuthority)
-                }
+    /// What VoiceOver reads for the line, the header included.
+    private var spoken: String {
+        var parts = [formatDuration(Int64(line.startMs ?? 0))]
+        if let speaker = line.speaker { parts.append(voiceName(speaker)) }
+        if line.corrected { parts.append("corrected") }
+        parts.append(line.content)
+        return parts.joined(separator: ", ")
+    }
+
+    /// The voice is a button of its own; the rest of the row plays the line, as the words do.
+    private var head: some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 8))
+        return layout {
+            Text(formatDuration(Int64(line.startMs ?? 0)))
+                .font(RobbieFont.labelSmall.monospacedDigit())
+                .foregroundStyle(Theme.onSurfaceVariant)
+                .contentShape(Rectangle())
+                .onTapGesture(perform: onTap)
+                .accessibilityHidden(true)
+            if let speaker = line.speaker { voice(speaker) }
+            if line.corrected {
+                // This line is a person's reading, not a machine's (§3.4).
+                Text("corrected")
+                    .font(RobbieFont.labelSmall)
+                    .foregroundStyle(Theme.humanAuthority)
+                    .accessibilityHidden(true)
             }
-            Text(line.content)
-                .font(RobbieFont.bodyLarge)
-                .foregroundStyle(Theme.onSurface)
-                .multilineTextAlignment(.leading)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(Rectangle())
+    }
+
+    private func voice(_ speaker: String) -> some View {
+        Button(action: onName) {
+            Text(voiceName(speaker))
+                .font(RobbieFont.labelSmall.weight(.semibold))
+                .foregroundStyle(Theme.primary)
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
+                // A target of a finger's size that takes no more room than the words.
+                .padding(.vertical, 14)
+                .frame(minWidth: 44, alignment: .leading)
+                .contentShape(Rectangle())
+                .padding(.vertical, -14)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Name \(voiceName(speaker))")
+    }
+
+    private var words: some View {
+        Text(line.content)
+            .font(RobbieFont.bodyLarge)
+            .foregroundStyle(Theme.onSurface)
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
     }
 }
 
 private struct EditableLine: View {
     var line: TranscriptSegment
     @Binding var draft: TranscriptEdit
+    /// The whole note, for what "Voice 2" typed here stands for.
+    var voices: [TranscriptSegment]
     var showSpeaker: Bool
 
     private var blank: Bool { draft.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    /// Shown as "Voice N", kept as the label it is.
+    private var speaker: Binding<String> {
+        Binding(get: { voiceName(draft.speaker) }, set: { draft.speaker = storedSpeaker($0, among: voices) })
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -330,7 +397,7 @@ private struct EditableLine: View {
                 .accessibilityLabel("Line at \(formatDuration(Int64(line.startMs ?? 0)))")
             HStack(spacing: 8) {
                 if showSpeaker {
-                    TextField("Voice", text: $draft.speaker)
+                    TextField("Voice", text: speaker)
                         .font(RobbieFont.bodySmall)
                         .padding(8)
                         .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.outline, lineWidth: 1))

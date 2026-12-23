@@ -20,10 +20,11 @@ enum DemoLaunch {
     static var startsCorrecting: Bool { screen == "correct-last" || screen == "correct-long" }
     static var startsAnswering: Bool { screen == "answer" }
     static var startsCiting: Bool { screen == "cite" }
+    static var startsNaming: Bool { screen == "name-voices" }
     static var startsWithdrawing: Bool { screen == "withdraw" }
     private static let typing = [
         "correct-last", "correct-long", "write-long", "write-long-ax", "new-mission-typing", "answer", "cite",
-        "withdraw", "pairing-code",
+        "withdraw", "pairing-code", "name-voices",
     ]
     private static var unpaired: Bool { screen == "pair" || screen == "pairing-code" }
 
@@ -47,7 +48,7 @@ enum DemoLaunch {
             "delete-note": .note(DemoIds.voiceNote), "correct-last": .note(DemoIds.voiceNote),
             "correct-long": .note(DemoIds.voiceNote), "write-long": .write, "write-long-ax": .write,
             "new-mission-typing": .newMission, "answer": .questions, "cite": .note(DemoIds.voiceNote),
-            "withdraw": .known, "rename": .note(DemoIds.voiceNote),
+            "withdraw": .known, "name-voices": .note(DemoIds.voiceNote), "rename": .note(DemoIds.voiceNote),
             "move-mission": .mission(DemoIds.mission), "move-confirm": .mission(DemoIds.mission),
         ]
         Task {
@@ -96,7 +97,7 @@ enum DemoLaunch {
         let model = services.model
         switch screen {
         case "all-notes": return !model.allNotes.loading && !model.allNotes.page.items.isEmpty
-        case "note", "correct-last", "correct-long", "cite": return model.open != nil && !services.player.loading
+        case "note", "correct-last", "correct-long", "cite", "name-voices": return model.open != nil && !services.player.loading
         case "written": return model.written != nil
         case "inbox": return !model.notifications.isEmpty
         case "settings": return model.preferences != nil && !model.devices.isEmpty
@@ -133,9 +134,11 @@ enum DemoLaunch {
     /// Focuses the field the screen is about, cursor at its end, and types into it.
     @MainActor
     private static func type(_ screen: String) async {
-        // The pairing code is the second of the three; elsewhere it is the lowest multi-line one.
+        // The pairing code is the second of the three and a first voice the top one; elsewhere it
+        // is the lowest multi-line one.
         @MainActor func target() -> UIView? {
-            screen == "pairing-code" ? fields(multiline: false).dropFirst().first : fields(multiline: true).last
+            if screen == "name-voices" { return fields(multiline: false).first }
+            return screen == "pairing-code" ? fields(multiline: false).dropFirst().first : fields(multiline: true).last
         }
         // A field in a sheet still coming up is not there yet, or will not take the focus.
         guard await until({ target().map { $0.isFirstResponder || $0.becomeFirstResponder() } ?? false }),
@@ -148,6 +151,7 @@ enum DemoLaunch {
             field.insertText(String(repeating: sentence + "\n", count: 14) + "The end.")
         case "new-mission-typing": field.insertText("The lease is signed.\nThe keys are with Mariana.\nThe end.")
         case "pairing-code": field.insertText("A1B2C")
+        case "name-voices": field.insertText("Ines")
         default: field.insertText(" The end.")
         }
     }

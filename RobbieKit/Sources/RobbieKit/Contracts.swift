@@ -536,6 +536,8 @@ public struct ReviewClaim: Codable, Sendable, Identifiable, Equatable {
     @Default<Defaults.List<ClaimRef>> public var replaces: [ClaimRef]
     /// The accepted claim this proposal is a new wording of.
     public var correctionOf: ClaimRef?
+    /// The note it came from; nil from an older server.
+    public var evidenceId: String?
 
     /// What a command on this claim names as `expected_version`.
     public var version: Int? { versionRaw?.value.map(Int.init) }
@@ -561,6 +563,7 @@ public struct ReviewClaim: Codable, Sendable, Identifiable, Equatable {
         case sourceCorrected = "source_corrected"
         case versionRequired = "version_required"
         case correctionOf = "correction_of"
+        case evidenceId = "evidence_id"
     }
 
     public init(
@@ -568,7 +571,8 @@ public struct ReviewClaim: Codable, Sendable, Identifiable, Equatable {
         reviewState: String = "proposed", confidence: Double? = nil, sourceType: String? = nil,
         modelId: String? = nil, needsReviewReason: String? = nil, needsReviewSince: String? = nil,
         createdAt: String = "", supportCount: Int = 0, version: Int? = nil, sourceCorrected: Bool = false,
-        versionRequired: Bool = false, replaces: [ClaimRef] = [], correctionOf: ClaimRef? = nil
+        versionRequired: Bool = false, replaces: [ClaimRef] = [], correctionOf: ClaimRef? = nil,
+        evidenceId: String? = nil
     ) {
         self.id = id
         self.spaceId = spaceId
@@ -588,6 +592,7 @@ public struct ReviewClaim: Codable, Sendable, Identifiable, Equatable {
         self.versionRequired = versionRequired
         self.replaces = replaces
         self.correctionOf = correctionOf
+        self.evidenceId = evidenceId
     }
 }
 

@@ -39,7 +39,7 @@ public func refusedAccept(_ command: PendingCommand, review: [ReviewClaim]?) -> 
     let replaced = (review ?? []).flatMap(\.replaces).first { $0.claimId == id }
     let words = command.subject ?? replaced?.statement ?? (review ?? []).first { $0.id == id }?.statement
     return RefusedAccept(
-        title: words ?? "A claim you accepted",
+        title: words.map(spokenVoices) ?? "A claim you accepted",
         reason: replaced != nil ? newerProposalWaiting : command.refusedReason
     )
 }

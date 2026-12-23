@@ -100,6 +100,7 @@ struct ReviewScreen: View {
 
 private struct ClaimCard: View {
     @Environment(RobbieModel.self) var model
+    @Environment(Router.self) var router
     @Environment(\.horizontalSizeClass) var width
     var claim: ReviewClaim
     var queued: String?
@@ -107,8 +108,10 @@ private struct ClaimCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let old = claim.correctionOf { comparison(old.statement) }
+            if let old = claim.correctionOf { comparison(spokenVoices(old.statement)) }
             summary
+            // Outside the summary, which is read as one thing: this has a button of its own.
+            if !claim.inDoubt, let line = namelessLine(claim.statement) { nameless(line) }
             if let queued {
                 Text("\(queued) — on this phone, waiting to send")
                     .font(RobbieFont.labelMedium)
@@ -130,18 +133,35 @@ private struct ClaimCard: View {
                 ClaimGlyph(standing: claim.inDoubt ? .inDoubt : .proposed, size: 40)
             }
             VStack(alignment: .leading, spacing: 4) {
-                if claim.correctionOf == nil { Text(claim.statement).font(RobbieFont.bodyLarge) }
+                if claim.correctionOf == nil { Text(spokenVoices(claim.statement)).font(RobbieFont.bodyLarge) }
                 SpaceTag(spaceId: claim.spaceId)
                 Text(describe(claim)).font(RobbieFont.labelMedium).foregroundStyle(Theme.onSurfaceVariant)
                 warnings
                 ForEach(claim.replaces, id: \.claimId) { old in
-                    Text("Replaces: \(old.statement)")
+                    Text("Replaces: \(spokenVoices(old.statement))")
                         .font(RobbieFont.bodySmall)
                         .foregroundStyle(Theme.onSurfaceVariant)
                 }
             }
         }
         .accessibilityElement(children: .combine)
+    }
+
+    /// An invitation: accepting without a name stays possible.
+    private func nameless(_ line: String) -> some View {
+        FlowLayout {
+            Text(line)
+                .font(RobbieFont.bodySmall)
+                .foregroundStyle(Theme.onSurfaceVariant)
+                .frame(minHeight: 44)
+            // An older server does not say which note a proposal came from.
+            if let note = claim.evidenceId {
+                Button("Name voices") { router.nameVoices(of: note) }
+                    .font(RobbieFont.labelLarge)
+                    .buttonStyle(.borderless)
+                    .frame(minHeight: 44)
+            }
+        }
     }
 
     @ViewBuilder private var warnings: some View {
@@ -200,7 +220,7 @@ private struct ClaimCard: View {
             : AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
         return layout {
             wording("Accepted now", accepted, .held)
-            wording("Proposed new wording", claim.statement, .proposed)
+            wording("Proposed new wording", spokenVoices(claim.statement), .proposed)
         }
     }
 

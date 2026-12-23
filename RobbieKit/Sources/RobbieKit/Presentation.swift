@@ -121,7 +121,8 @@ public func presentation(_ notification: BrainNotification) -> NotificationPrese
         id: notification.id,
         channel: problem ? .problems : .transcripts,
         title: notification.title,
-        body: notification.body ?? "",
+        body: notification.subjectType == "claim"
+            ? spokenVoices(notification.body ?? "") : notification.body ?? "",
         evidenceId: notification.subjectType == "evidence" ? notification.subjectId : nil
     )
 }

@@ -59,7 +59,7 @@ private struct LinkedClaims: View {
         return HStack(alignment: .top, spacing: 6) {
             ClaimGlyph(standing: standing, size: 28)
             VStack(alignment: .leading, spacing: 1) {
-                Text(claim.statement).font(RobbieFont.bodySmall)
+                Text(spokenVoices(claim.statement)).font(RobbieFont.bodySmall)
                 Text(standing.label).font(RobbieFont.labelSmall).foregroundStyle(Theme.onSurfaceVariant)
                 if let notice = sourceCorrectedNotice(claim.sourceCorrected, accepted: claim.reviewState == "accepted") {
                     Text(notice).font(RobbieFont.labelSmall).foregroundStyle(GraphColors.doubt)

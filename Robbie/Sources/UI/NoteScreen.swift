@@ -98,6 +98,8 @@ struct NoteScreen: View {
     private func left() {
         if services.player.evidenceId == evidenceId { services.player.pause() }
         if !services.router.path.contains(.note(evidenceId)) {
+            // Left before it came up: not asked any more.
+            if services.router.namingNote == evidenceId { services.router.namingNote = nil }
             services.player.release()
             model.closeDetail()
         }

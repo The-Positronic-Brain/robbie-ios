@@ -55,7 +55,7 @@ struct KnownScreen: View {
         .task(id: beliefs?.count) { if DemoLaunch.startsWithdrawing { withdrawing = beliefs?.first } }
         #endif
         .sheet(item: $withdrawing) { belief in
-            WithdrawSheet(statement: belief.statement) { model.withdrawBelief(belief, reason: $0) }
+            WithdrawSheet(statement: spokenVoices(belief.statement)) { model.withdrawBelief(belief, reason: $0) }
         }
     }
 
@@ -72,7 +72,7 @@ struct KnownScreen: View {
 
     @ViewBuilder private var content: some View {
         if let beliefs {
-            let shown = beliefs.filter { containsFolded($0.statement, words) }
+            let shown = beliefs.filter { containsFolded(spokenVoices($0.statement), words) }
             if beliefs.isEmpty {
                 KindEmptyState(
                     shape: .roundedSquare, color: GraphColors.claim, icon: .quote, title: "Nothing accepted yet",
@@ -134,7 +134,7 @@ private struct BeliefCard: View {
         HStack(alignment: .top, spacing: 10) {
             ClaimGlyph(standing: queued ? .withdrawn : .held, size: 40)
             VStack(alignment: .leading, spacing: 6) {
-                Text(belief.statement).font(RobbieFont.bodyLarge)
+                Text(spokenVoices(belief.statement)).font(RobbieFont.bodyLarge)
                 SpaceTag(spaceId: belief.spaceId)
                 FlowLayout {
                     // Memory Gold: a person accepted this, the one thing gold means.

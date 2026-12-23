@@ -355,6 +355,11 @@ final class DemoBrain: @unchecked Sendable {
     private var review: [ReviewClaim] {
         [
             ReviewClaim(
+                id: "demo-claim-voice", spaceId: DemoIds.meridian, missionId: DemoIds.mission,
+                statement: "speaker_2 will write to Halcyon on Thursday.", claimType: "fact",
+                sourceType: "audio", createdAt: ago(1), supportCount: 1, version: 1, evidenceId: DemoIds.voiceNote
+            ),
+            ReviewClaim(
                 id: "demo-claim-beta", spaceId: DemoIds.meridian, missionId: DemoIds.mission,
                 statement: "The Meridian beta starts in the second week of January.", claimType: "fact",
                 sourceType: "audio", createdAt: ago(1), supportCount: 1, version: 1

@@ -105,7 +105,7 @@ private struct NotificationRow: View {
         VStack(alignment: .leading, spacing: 2) {
             Text(notification.title).font(RobbieFont.titleSmall.weight(unread ? .semibold : .regular))
             if let body = notification.body, !body.isEmpty {
-                Text(body).font(RobbieFont.bodyMedium).foregroundStyle(Theme.onSurfaceVariant)
+                Text(notification.subjectType == "claim" ? spokenVoices(body) : body).font(RobbieFont.bodyMedium).foregroundStyle(Theme.onSurfaceVariant)
             }
             HStack(spacing: 8) {
                 Text(relativeLabel(notification.createdAt))

@@ -30,8 +30,15 @@ enum Route: Hashable {
 @Observable
 final class Router {
     var path: [Route] = []
+    /// The note to show with its voices being named, once it is on screen.
+    var namingNote: String?
 
     func open(_ route: Route) { path.append(route) }
+
+    func nameVoices(of evidenceId: String) {
+        namingNote = evidenceId
+        open(.note(evidenceId))
+    }
 
     /// Back, only if `route` is still the screen showing: a late answer must not close another.
     func close(_ route: Route) {

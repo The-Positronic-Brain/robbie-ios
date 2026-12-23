@@ -1303,10 +1303,11 @@ public final class RobbieModel {
                 return
             }
             do {
-                let found = try await client.voiceNote(evidenceId)
+                var found = try await client.voiceNote(evidenceId)
+                found = await withWaiting(found, account: account)
                 if started != pairing { return }
                 let row = item ?? asNote(found)
-                await core.cacheIfCurrent(started) { [cache = core.cache] in
+                await core.cacheIfCurrent(started) { [cache = core.cache, found] in
                     if let account { await cache.putOpened(account: account, row) }
                     await cache.putTranscript(found)
                 }
@@ -1426,33 +1427,72 @@ public final class RobbieModel {
 
     public func saveTranscript(_ evidenceId: String, edits: [String: TranscriptEdit]) {
         guard let shownDetail = open else { return }
-        let started = pairing
         let patches = transcriptPatches(shownDetail.transcript, edits)
         if patches.isEmpty { return }
+        correct(shownDetail, evidenceId: evidenceId, patches: patches) { _ in }
+    }
+
+    /**
+     Names the voices of the open note: `names` goes by stored label. `onResult` gets nil once it
+     is saved, here or on the server, and otherwise why it was not.
+     */
+    public func saveVoiceNames(
+        _ evidenceId: String, names: [String: String], onResult: @escaping @MainActor (String?) -> Void
+    ) {
+        guard let shownDetail = open, shownDetail.id == evidenceId else {
+            onResult("This note is no longer open.")
+            return
+        }
+        let patches = voicePatches(shownDetail.transcript, names)
+        if patches.isEmpty {
+            onResult(nil)
+            return
+        }
+        correct(shownDetail, evidenceId: evidenceId, patches: patches, onResult: onResult)
+    }
+
+    /// One queued command for every batch of lines the server takes, applied here at once.
+    private func correct(
+        _ shownDetail: AudioEvidenceDetail, evidenceId: String, patches: [TranscriptPatch],
+        onResult: @escaping @MainActor (String?) -> Void
+    ) {
+        let started = pairing
         let account = core.accounts.current
         launch { [self] in
             if started != pairing { return }
             savingTranscript = true
             error = nil
-            let command = transcriptCorrectionCommand(
-                spaceId: shownDetail.spaceId, evidenceId: evidenceId, patches: patches
-            ).owned(by: account)
-            do { try await core.commands.insert(command) } catch {
-                savingTranscript = false
-                self.error = "Could not save the note on this phone: \(error.localizedDescription)"
-                return
+            var stored: [String] = []
+            var failed: String?
+            for batch in correctionBatches(patches) {
+                let command = transcriptCorrectionCommand(
+                    spaceId: shownDetail.spaceId, evidenceId: evidenceId, patches: batch
+                ).owned(by: account)
+                do { try await core.commands.insert(command) } catch {
+                    failed = "Could not save the note on this phone: \(error.localizedDescription)"
+                    break
+                }
+                stored.append(command.id)
+                await core.cacheIfCurrent(started) { [cache = core.cache] in
+                    await cache.applyCorrectionLocally(evidenceId, batch)
+                }
             }
-            await core.cacheIfCurrent(started) { [cache = core.cache] in
-                await cache.applyCorrectionLocally(evidenceId, patches)
+            if stored.isEmpty {
+                savingTranscript = false
+                error = failed
+                onResult(failed)
+                return
             }
             if started != pairing { return }
             let result = await core.commandSender.drain()
             if started != pairing { return }
             drainLater(result.deferred > 0)
-            let fresh = try? await core.client()?.voiceNote(evidenceId)
+            var fresh = try? await core.client()?.voiceNote(evidenceId)
             if started != pairing { return }
-            if let fresh {
-                await core.cacheIfCurrent(started) { [cache = core.cache] in await cache.putTranscript(fresh) }
+            if let found = fresh {
+                let overlaid = await withWaiting(found, account: account)
+                await core.cacheIfCurrent(started) { [cache = core.cache] in await cache.putTranscript(overlaid) }
+                fresh = overlaid
             }
             var shown = fresh
             if shown == nil, let cached = await core.cache.transcript(evidenceId) {
@@ -1461,23 +1501,33 @@ public final class RobbieModel {
                 shown = local
             }
             var refused: String?
-            if result.refused > 0 { refused = await core.commands.refusedReason(id: command.id) }
+            if result.refused > 0 {
+                for id in stored where refused == nil { refused = await core.commands.refusedReason(id: id) }
+            }
             var checksClaims = false
             if refused == nil && result.deferred == 0 { checksClaims = await rereadSupported() }
             if started != pairing { return }
             if open?.id == evidenceId { open = shown ?? open }
             savingTranscript = false
-            if refused != nil {
+            if let problem = refused ?? failed {
                 message = nil
-                error = refused
+                error = problem
             } else if result.deferred > 0 {
                 message = savedForLater
             } else {
                 message = checksClaims ? "Corrected. Any proposals made from it are being refreshed." : "Corrected."
             }
+            onResult(refused ?? failed)
             await reloadQueues()
             if result.sent > 0 { refresh() }
         }
+    }
+
+    private func withWaiting(_ detail: AudioEvidenceDetail, account: String?) async -> AudioEvidenceDetail {
+        let waiting = await core.commands.pending().filter { $0.accountId == account }
+        var next = detail
+        next.transcript = withQueuedCorrections(detail.transcript, waiting, evidenceId: detail.id)
+        return next
     }
 
     public func cite(_ line: TranscriptSegment, statement: String, missionId: String?, claimType: String) {

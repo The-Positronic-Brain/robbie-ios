@@ -854,9 +854,9 @@ private struct ClaimLine: View {
         HStack(alignment: .top, spacing: 10) {
             ClaimGlyph(standing: standing, size: 36)
             VStack(alignment: .leading, spacing: 2) {
-                Text(statement).font(RobbieFont.bodyLarge)
+                Text(spokenVoices(statement)).font(RobbieFont.bodyLarge)
                 if let detail {
-                    Text(detail).font(RobbieFont.bodySmall).foregroundStyle(detailColor)
+                    Text(spokenVoices(detail)).font(RobbieFont.bodySmall).foregroundStyle(detailColor)
                 }
             }
             .multilineTextAlignment(.leading)
@@ -883,7 +883,7 @@ private struct MissionDecisions: View {
         VStack(alignment: .leading, spacing: 2) {
             Text(decision.title).font(RobbieFont.titleSmall)
             if !decision.statement.isEmpty {
-                Text(decision.statement).font(RobbieFont.bodyMedium).foregroundStyle(Theme.onSurfaceVariant)
+                Text(spokenVoices(decision.statement)).font(RobbieFont.bodyMedium).foregroundStyle(Theme.onSurfaceVariant)
             }
             if let at = decision.decidedAt {
                 Text(relativeLabel(at)).font(RobbieFont.labelSmall).foregroundStyle(Theme.onSurfaceVariant)

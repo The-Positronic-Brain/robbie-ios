@@ -95,7 +95,7 @@ struct WrittenNoteScreen: View {
                 HStack(alignment: .top, spacing: 8) {
                     ClaimGlyph(standing: standing)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(claim.label).font(RobbieFont.bodyMedium)
+                        Text(spokenVoices(claim.label)).font(RobbieFont.bodyMedium)
                         Text(standing.label)
                             .font(RobbieFont.labelMedium)
                             .foregroundStyle(Theme.onSurfaceVariant)

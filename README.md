@@ -13,7 +13,7 @@ The iPhone app, after the Android phone app:
 - records voice notes, also with the screen locked, and writes text notes; both are kept on the
   phone first and sent when there is a connection, to the organization you chose;
 - shows what needs you, your notes and what is still waiting on the phone;
-- plays a recording beside its transcript, lets you correct lines and cite one as a claim;
+- plays a recording beside its transcript, lets you correct lines, name its voices and cite a line as a claim;
 - missions: the list, a new one, one in full with its notes, questions and history, and the notes
   that may belong to them;
 - the belief map, per organization or all together, with filters, search and a list view (the
@@ -61,7 +61,8 @@ A Debug build started with `-robbie-demo` runs on invented data with no server a
 `write`, `inbox`, `settings`, `review`, `known`, `search`, `graph`, `missions`, `new-mission`,
 `mission`, `questions`, `suggestions`, `delete-note`, and with the keyboard up `correct-last`,
 `correct-long`, `write-long`, `write-long-ax`, `new-mission-typing`, `answer`, `cite`,
-`withdraw`, `pairing-code`, `recording`, `rename`, `home-several`, `move-mission`, `move-confirm`. Neither is compiled into a Release build.
+`withdraw`, `pairing-code`, `name-voices`, `recording`, `rename`, `home-several`, `move-mission`,
+`move-confirm`. Neither is compiled into a Release build.
 
 ### Tests
 
