@@ -138,6 +138,13 @@ enum DemoLaunch {
         // is the lowest multi-line one.
         @MainActor func target() -> UIView? {
             if screen == "name-voices" { return fields(multiline: false).first }
+            // Every question is open here: one further down than the screen may refuse the focus.
+            if screen == "answer" {
+                return fields(multiline: true).last { view in
+                    guard let window = view.window else { return false }
+                    return view.convert(view.bounds, to: nil).maxY < window.bounds.height * 0.95
+                }
+            }
             return screen == "pairing-code" ? fields(multiline: false).dropFirst().first : fields(multiline: true).last
         }
         // A field in a sheet still coming up is not there yet, or will not take the focus.
